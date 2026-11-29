@@ -975,7 +975,7 @@ def test_delivered_task_stops_timer_and_exposes_before_and_after_deadline(desk, 
 def test_tasker_page_has_theme_tokens_and_vivid_button_classes(desk):
     _, admin = desk
     html = admin.get('/tasker').get_data(as_text=True)
-    assert 'tasker.js?v=8' in html
+    assert 'tasker.js?v=9' in html
     assert 'html[data-theme="light"]' in html
     assert 'tk-timing-early' in html
     assert 'tk-timing-late' in html
@@ -984,6 +984,169 @@ def test_tasker_page_has_theme_tokens_and_vivid_button_classes(desk):
     assert 'tk-btn-danger' in html
     # Inside the Tasker board block itself, no dim outline buttons remain.
     board_start = html.index('id="tkCleanBtn"')
-    board_end = html.index('tasker.js?v=8')
+    board_end = html.index('tasker.js?v=9')
     assert 'btn-outline-' not in html[board_start:board_end]
 
+
+
+# ---------------------------------------------------------------------------
+# Plan vs actual — the four stages against their planned times
+# ---------------------------------------------------------------------------
+def test_plan_splits_the_admin_window_into_three_equal_steps(desk):
+    """Noted = note deadline, Loaded = +1/3, Dispatched = +2/3, Delivered = delivery."""
+    _, admin = desk
+    now = pk_model_now()
+    note_dl = now + timedelta(hours=3)
+    del_dl = note_dl + timedelta(hours=9)
+    task = _create(admin, note_deadline_at=note_dl.isoformat(timespec='seconds'),
+                   delivery_deadline_at=del_dl.isoformat(timespec='seconds'))
+
+    rows = {r['key']: r for r in task['plan']['rows']}
+    assert [r['key'] for r in task['plan']['rows']] == [
+        'noted', 'loaded', 'dispatched', 'delivered']
+
+    assert rows['noted']['planned_at'] == note_dl.strftime('%Y-%m-%dT%H:%M:%S')
+    assert rows['loaded']['planned_at'] == (note_dl + timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%S')
+    assert rows['dispatched']['planned_at'] == (note_dl + timedelta(hours=6)).strftime('%Y-%m-%dT%H:%M:%S')
+    assert rows['delivered']['planned_at'] == del_dl.strftime('%Y-%m-%dT%H:%M:%S')
+
+    # The two middle steps are interpolated, the outer two are admin-set.
+    assert rows['noted']['plan_derived'] is False
+    assert rows['delivered']['plan_derived'] is False
+    assert rows['loaded']['plan_derived'] is True
+    assert rows['dispatched']['plan_derived'] is True
+
+    assert task['plan']['window_seconds'] == 9 * 3600
+    assert task['plan']['total_seconds'] is None  # nothing stamped yet
+    assert all(r['actual_at'] is None and r['timing'] is None for r in task['plan']['rows'])
+    assert rows['noted']['status'] == 'pending'
+
+
+def test_plan_freezes_each_stage_against_its_own_planned_time(desk, clerk):
+    """Every stage keeps its own before/after result and its own step duration."""
+    app, admin = desk
+    now = pk_model_now()
+    note_dl = now - timedelta(hours=6)
+    del_dl = now + timedelta(hours=3)
+    task = _create(admin, note_deadline_at=note_dl.isoformat(timespec='seconds'),
+                   delivery_deadline_at=del_dl.isoformat(timespec='seconds'))
+    for act in ('noted', 'loaded', 'dispatched', 'delivered'):
+        assert clerk.post(f"/tasker/api/tasks/{task['id']}/action",
+                          json={'action': act}).status_code == 200
+
+    # Hand-place the stamps: noted 10 mins late, loaded on plan, dispatched
+    # 2h late, delivered 1h before the delivery deadline.
+    plan = {r['key']: r['planned_at'] for r in
+            clerk.get(f"/tasker/api/tasks/{task['id']}").get_json()['plan']['rows']}
+    from datetime import datetime as _dt
+    noted_at = _dt.fromisoformat(plan['noted']) + timedelta(minutes=10)
+    loaded_at = _dt.fromisoformat(plan['loaded'])
+    dispatched_at = _dt.fromisoformat(plan['dispatched']) + timedelta(hours=2)
+    delivered_at = _dt.fromisoformat(plan['delivered']) - timedelta(hours=1)
+    with app.app_context():
+        row = TaskerTask.query.get(task['id'])
+        row.noted_at = noted_at
+        row.loaded_at = loaded_at
+        row.dispatched_at = dispatched_at
+        row.delivered_at = delivered_at
+        db.session.commit()
+
+    data = clerk.get(f"/tasker/api/tasks/{task['id']}").get_json()
+    rows = {r['key']: r for r in data['plan']['rows']}
+
+    assert rows['noted']['timing']['state'] == 'after'
+    assert rows['noted']['timing']['short_label'] == '10 mins after deadline'
+    assert rows['loaded']['timing']['state'] == 'on_time'
+    assert rows['dispatched']['timing']['state'] == 'after'
+    assert rows['dispatched']['timing']['short_label'] == '2h after deadline'
+    assert rows['delivered']['timing']['state'] == 'before'
+    assert rows['delivered']['timing']['abs_minutes'] == 60
+
+    # Step durations are stamp-to-stamp (created -> noted -> loaded -> ...).
+    assert rows['noted']['step_seconds'] is not None
+    assert rows['loaded']['step_seconds'] == int(
+        (loaded_at - noted_at).total_seconds())
+    assert rows['dispatched']['step_seconds'] == int(
+        (dispatched_at - loaded_at).total_seconds())
+    assert rows['delivered']['step_seconds'] == int(
+        (delivered_at - dispatched_at).total_seconds())
+    assert all(r['status'] == 'done' for r in data['plan']['rows'])
+    # Created -> delivered, measured from the real (sub-second) created stamp.
+    with app.app_context():
+        created_at = TaskerTask.query.get(task['id']).created_at
+    assert abs(data['plan']['total_seconds'] - int(
+        (delivered_at - created_at).total_seconds())) <= 1
+
+
+def test_plan_flags_a_stage_whose_planned_time_passed_unstamped(desk, clerk):
+    _, admin = desk
+    now = pk_model_now()
+    # Noted long ago, loaded never stamped, plan step already in the past.
+    task = _create(admin,
+                   note_deadline_at=(now - timedelta(hours=9)).isoformat(timespec='seconds'),
+                   delivery_deadline_at=(now + timedelta(hours=3)).isoformat(timespec='seconds'))
+    assert clerk.post(f"/tasker/api/tasks/{task['id']}/action",
+                      json={'action': 'noted'}).status_code == 200
+
+    board = clerk.get('/tasker/api/board').get_json()
+    row = next(t for t in board['tasks'] if t['id'] == task['id'])
+    rows = {r['key']: r for r in row['plan']['rows']}
+    assert rows['noted']['status'] == 'done'
+    # 12h window from -9h: loaded planned at -5h, dispatched at -1h — both
+    # already in the past and not stamped -> late.  Delivered is still ahead.
+    assert rows['loaded']['status'] == 'late'
+    assert rows['loaded']['actual_at'] is None
+    assert rows['dispatched']['status'] == 'late'
+    assert rows['dispatched']['actual_at'] is None
+    assert rows['delivered']['status'] == 'pending'
+
+
+def test_plan_without_deadlines_is_empty_but_never_crashes(desk, clerk):
+    _, admin = desk
+    task = _create(admin, note_deadline_at=None, delivery_deadline_at=None)
+    rows = {r['key']: r for r in task['plan']['rows']}
+    assert all(r['planned_at'] is None for r in task['plan']['rows'])
+    assert all(r['plan_derived'] is (r['key'] in ('loaded', 'dispatched'))
+               for r in task['plan']['rows'])
+    assert rows['noted']['status'] == 'no_plan'
+    assert task['plan']['window_seconds'] is None
+
+    # A backwards window (delivery before note) is treated as "no split", not
+    # as a negative plan.
+    now = pk_model_now()
+    backwards = _create(admin,
+                        note_deadline_at=(now + timedelta(hours=4)).isoformat(timespec='seconds'),
+                        delivery_deadline_at=(now + timedelta(hours=1)).isoformat(timespec='seconds'))
+    rows = {r['key']: r for r in backwards['plan']['rows']}
+    assert rows['loaded']['planned_at'] is None
+    assert rows['dispatched']['planned_at'] is None
+    assert rows['noted']['planned_at'] is not None
+    assert rows['delivered']['planned_at'] is not None
+    assert backwards['plan']['window_seconds'] is None
+
+    # A cancelled task stops the plan instead of calling it late.
+    assert clerk.post(f"/tasker/api/tasks/{task['id']}/action",
+                      json={'action': 'cancel', 'note': 'x'}).status_code == 403
+    cancelled = admin.post(f"/tasker/api/tasks/{task['id']}/action",
+                           json={'action': 'cancel', 'note': 'client walked'})
+    assert cancelled.status_code == 200
+    data = clerk.get(f"/tasker/api/tasks/{task['id']}").get_json()
+    assert all(r['status'] in ('stopped', 'done') for r in data['plan']['rows'])
+
+
+def test_plan_reaches_the_page_and_the_board_payload(desk, clerk):
+    _, admin = desk
+    task = _create(admin)
+    board = clerk.get('/tasker/api/board').get_json()
+    row = next(t for t in board['tasks'] if t['id'] == task['id'])
+    assert row['plan']['rows'] and row['plan']['rows'][0]['key'] == 'noted'
+
+    html = clerk.get('/tasker').get_data(as_text=True)
+    assert 'tasker.js?v=9' in html
+    assert '.tk-stage-strip' in html
+    assert '.tk-plan-table' in html
+
+    js = (__import__('pathlib').Path('static/tasker.js')).read_text(encoding='utf-8')
+    for marker in ('function stageStrip(', 'function planTable(',
+                   'tk-stage-strip', 'tk-plan-table', 'Plan vs actual'):
+        assert marker in js

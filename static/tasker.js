@@ -369,6 +369,116 @@
         return deadlineCell('Deliver', 'bi-truck', t.delivery_deadline_at, true);
     }
 
+    // ------------------------------------------------------ plan vs actual
+    // The four stages with their planned time (the two admin deadlines plus the
+    // two interpolated mid-steps, computed server-side) and their actual stamp.
+    var STAGE_ORDER = ['noted', 'loaded', 'dispatched', 'delivered'];
+    var STAGE_ICON = {
+        noted: 'bi-eye', loaded: 'bi-box-seam',
+        dispatched: 'bi-truck', delivered: 'bi-check2-circle'
+    };
+
+    function planRows(t) {
+        var plan = t.plan || {};
+        return (plan.rows || []).slice().sort(function (a, b) {
+            return STAGE_ORDER.indexOf(a.key) - STAGE_ORDER.indexOf(b.key);
+        });
+    }
+
+    function stageStateClass(row) {
+        if (row.status === 'done' && row.timing) {
+            if (row.timing.state === 'after') return 'tk-st-late';
+            if (row.timing.state === 'before' || row.timing.state === 'on_time') return 'tk-st-early';
+            return 'tk-st-early';
+        }
+        if (row.status === 'late') return 'tk-st-late';
+        if (row.status === 'stopped') return 'tk-st-stopped';
+        if (row.status === 'no_plan') return 'tk-st-noplan';
+        return 'tk-st-pending';
+    }
+
+    // One compact dot per stage: green done on/before plan, red done after plan
+    // or not done at all, grey not reached yet.  Hover carries the detail.
+    function stageStrip(t) {
+        var rows = planRows(t);
+        if (!rows.length) return '';
+        var dots = rows.map(function (row) {
+            var cls = stageStateClass(row);
+            var bits = [row.label];
+            if (row.planned_at) {
+                bits.push('plan ' + fmtWhen(row.planned_at) + (row.plan_derived ? ' (derived)' : ''));
+            }
+            if (row.actual_at) bits.push('actual ' + fmtWhen(row.actual_at));
+            if (row.timing && row.timing.short_label) bits.push(row.timing.short_label);
+            if (row.step_duration) bits.push('step ' + row.step_duration);
+            if (row.status === 'late') bits.push('plan time passed — not stamped yet');
+            if (row.status === 'stopped') bits.push('stopped (task cancelled)');
+            var icon = row.status === 'done'
+                ? (row.timing && row.timing.state === 'after' ? 'bi-exclamation-lg' : 'bi-check-lg')
+                : (row.status === 'late' ? 'bi-exclamation-lg' : '');
+            return '<span class="tk-st-dot ' + cls + '" title="' + esc(bits.join(' · ')) + '">' +
+                '<i class="bi ' + (icon || STAGE_ICON[row.key] || 'bi-dot') + '"></i>' +
+                '<span class="tk-st-dot-name">' + esc(row.label) + '</span></span>';
+        }).join('<span class="tk-st-sep"></span>');
+        return '<div class="tk-stage-strip">' + dots + '</div>';
+    }
+
+    function planTimingPill(row) {
+        var tm = row.timing;
+        if (!tm) {
+            if (row.status === 'late') {
+                return '<span class="tk-timing-pill tk-timing-late">late</span>';
+            }
+            if (row.status === 'stopped') return '<span class="tk-timing-stopped">stopped</span>';
+            return '';
+        }
+        var cls = 'tk-timing-neutral';
+        if (tm.state === 'before' || tm.state === 'on_time') cls = 'tk-timing-early';
+        else if (tm.state === 'after') cls = 'tk-timing-late';
+        return '<span class="tk-timing-pill ' + cls + '">' + esc(tm.short_label) + '</span>';
+    }
+
+    // Full table shown inside Detail: planned, actual, who, before/after, step.
+    function planTable(t) {
+        var rows = planRows(t);
+        if (!rows.length) return '';
+        var body = rows.map(function (row) {
+            var planned = row.planned_at
+                ? esc(fmtWhen(row.planned_at)) + (row.plan_derived ? ' <span class="tk-plan-tag">derived</span>' : '')
+                : '<span class="text-secondary">no plan</span>';
+            var actual = row.actual_at
+                ? esc(fmtWhen(row.actual_at)) +
+                  (row.by_user ? ' <span class="text-secondary">· ' + esc(row.by_user) + '</span>' : '')
+                : (row.status === 'late'
+                    ? '<span class="tk-plan-late">not yet — plan time passed</span>'
+                    : '<span class="text-secondary">—</span>');
+            return '<tr class="' + stageStateClass(row) + '">' +
+                '<td><i class="bi ' + (STAGE_ICON[row.key] || 'bi-dot') + ' me-1"></i>' + esc(row.label) + '</td>' +
+                '<td class="tk-plan-time">' + planned + '</td>' +
+                '<td class="tk-plan-time">' + actual + '</td>' +
+                '<td>' + planTimingPill(row) + '</td>' +
+                '<td class="tk-plan-time">' + (row.step_duration ? esc(row.step_duration) : '<span class="text-secondary">—</span>') + '</td>' +
+                '</tr>';
+        }).join('');
+        var plan = t.plan || {};
+        var foot = '';
+        if (plan.window_seconds != null || plan.total_duration) {
+            foot = '<div class="tk-plan-foot">' +
+                (plan.window_seconds != null
+                    ? 'Admin window: <strong>' + esc(fmtTimingDuration(plan.window_seconds, false)) + '</strong>'
+                    : '') +
+                (plan.total_duration
+                    ? ' · Created → delivered: <strong>' + esc(plan.total_duration) + '</strong>'
+                    : '') +
+                '</div>';
+        }
+        return '<div class="tk-plan-block">' +
+            '<div class="fw-bold mb-1"><i class="bi bi-clock-history me-1"></i>Plan vs actual</div>' +
+            '<table class="table table-sm mb-0 tk-plan-table"><thead><tr>' +
+            '<th>Stage</th><th>Plan</th><th>Actual</th><th>Before / after</th><th>Step</th>' +
+            '</tr></thead><tbody>' + body + '</tbody></table>' + foot + '</div>';
+    }
+
     function entryDetail(t) {
         var s = t.stamps || {};
         var timingRows = [];
@@ -412,6 +522,7 @@
             : '';
         return '<div class="tk-detail-box">' +
             timingBar +
+            planTable(t) +
             '<div class="row g-3"><div class="col-md-6">' +
             '<div class="fw-bold mb-1">Items</div><table class="table table-dark table-sm mb-0"><thead><tr><th>#</th><th>Material / brand</th><th>Qty</th><th>Warranty</th><th>Note</th></tr></thead><tbody>' +
             (items || '<tr><td colspan="5" class="text-secondary">No items</td></tr>') + '</tbody></table>' +
@@ -450,6 +561,7 @@
             '</div>' +
             '<div class="tk-entry-actions">' + actionButtons(t) + '</div>' +
             '</div>' +
+            stageStrip(t) +
             '<div class="tk-entry-foot">' +
             footTiming +
             '<span><i class="bi bi-arrow-repeat me-1"></i>resets: ' + esc(t.deadline_reset_count || 0) + '</span>' +
