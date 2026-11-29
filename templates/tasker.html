@@ -63,6 +63,79 @@
     .tk-clean-notice { background: #14532d; border: 1px solid #22c55e; color: #dcfce7; border-radius: 10px; padding: 10px 16px; }
     .tk-recent-cleanup { font-size: .78rem; color: #cbd5e1; padding: 4px 0; border-bottom: 1px dashed #334155; }
     .tk-recent-cleanup:last-child { border-bottom: 0; }
+
+    /* ================= two-card board ================= */
+    .tk-selall { display: inline-flex; align-items: center; gap: 6px; color: #cbd5e1;
+        font-size: .8rem; border: 1px solid #475569; background: #0f172a;
+        border-radius: 999px; padding: 4px 12px; cursor: pointer; user-select: none; }
+    .tk-selall input { cursor: pointer; }
+
+    .tk-card { background: #0f172a; border: 2px solid #475569; border-radius: 14px; overflow: hidden;
+        display: flex; flex-direction: column; height: 100%; }
+    .tk-card-pending { border-color: #b45309; box-shadow: 0 0 0 1px rgba(248,185,30,.12) inset; }
+    .tk-card-completed { border-color: #15803d; box-shadow: 0 0 0 1px rgba(34,197,94,.12) inset; }
+    .tk-card-has-alarm.tk-card-pending { border-color: #dc3545; animation: tk-card-alarm 1.6s ease-in-out infinite; }
+    @keyframes tk-card-alarm {
+        0%, 100% { box-shadow: 0 0 0 rgba(220,53,69,.15); }
+        50% { box-shadow: 0 0 26px rgba(220,53,69,.65); }
+    }
+    .tk-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+        padding: 12px 16px; border-bottom: 1px solid #334155; background: #1e293b; }
+    .tk-card-pending .tk-card-head { border-bottom-color: #78350f; }
+    .tk-card-completed .tk-card-head { border-bottom-color: #14532d; }
+    .tk-card-title { font-weight: 800; letter-spacing: .02em; text-transform: uppercase;
+        font-size: .84rem; color: #fff; }
+    .tk-card-pending .tk-card-title { color: #fcd34d; }
+    .tk-card-completed .tk-card-title { color: #86efac; }
+    .tk-card-sub { font-size: .74rem; color: #94a3b8; margin-top: 2px; }
+    .tk-card-count { min-width: 42px; text-align: center; border-radius: 999px; font-weight: 800;
+        font-size: 1rem; padding: 3px 12px; background: #334155; color: #fff; font-variant-numeric: tabular-nums; }
+    .tk-card-pending .tk-card-count { background: #b45309; }
+    .tk-card-completed .tk-card-count { background: #15803d; }
+    .tk-card-body { padding: 10px; overflow-y: auto; max-height: calc(100vh - 300px); flex: 1 1 auto; }
+    .tk-card-empty { color: #94a3b8; text-align: center; padding: 28px 10px; font-size: .86rem; }
+    @media (max-width: 991.98px) {
+        .tk-card-body { max-height: none; overflow-y: visible; }
+    }
+
+    .tk-entry { background: #1e293b; border: 1px solid #334155; border-radius: 12px;
+        padding: 10px 12px; margin-bottom: 10px; }
+    .tk-entry:last-child { margin-bottom: 0; }
+    .tk-entry-top { display: flex; align-items: flex-start; gap: 8px; }
+    .tk-entry-main { flex: 1 1 auto; min-width: 0; }
+    .tk-entry-no { font-weight: 800; color: #f8b71e; cursor: pointer; text-decoration: none; }
+    .tk-entry-no:hover { text-decoration: underline; }
+    .tk-entry-client { font-weight: 600; color: #e2e8f0; }
+    .tk-entry-code { color: #94a3b8; font-size: .74rem; }
+    .tk-entry-items { font-size: .8rem; color: #cbd5e1; margin-top: 3px; }
+    .tk-entry-actions { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; flex-shrink: 0; }
+    .tk-entry-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+        margin-top: 8px; padding-top: 7px; border-top: 1px dashed #334155;
+        font-size: .74rem; color: #94a3b8; }
+    .tk-entry-foot .tk-count { font-size: .76rem; }
+    .tk-entry-sale { color: #86efac; }
+
+    .tk-entry-overdue { border-color: #dc3545; background: rgba(220, 53, 69, .14);
+        animation: tk-pulse 1.6s ease-in-out infinite; }
+    .tk-entry-cancelled { opacity: .55; filter: grayscale(1); }
+    .tk-entry-moved { animation: tk-moved 1.3s ease-out 2; }
+    @keyframes tk-moved {
+        0% { box-shadow: 0 0 0 rgba(34,197,94,0); background: #1e293b; }
+        35% { box-shadow: 0 0 22px rgba(34,197,94,.85); background: rgba(21,128,61,.45); }
+        100% { box-shadow: 0 0 0 rgba(34,197,94,0); background: #1e293b; }
+    }
+    .tk-detail-box { margin-top: 10px; }
+
+    /* ---- Open in Sale modal ---- */
+    .tk-sale-type { display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
+        background: #0f172a; border: 1px solid #334155; border-radius: 10px;
+        padding: 9px 12px; margin-bottom: 8px; }
+    .tk-sale-type:hover { border-color: #64748b; }
+    .tk-sale-type input { margin-top: 4px; }
+    .tk-sale-type-body { display: flex; flex-direction: column; }
+    .tk-sale-type-label { font-weight: 700; color: #e2e8f0; font-size: .88rem; }
+    .tk-sale-type-hint { color: #94a3b8; font-size: .76rem; }
+    .tk-sale-type-active { border-color: #22c55e; box-shadow: 0 0 0 1px rgba(34,197,94,.35) inset; background: #052e16; }
 </style>
 
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
@@ -116,34 +189,49 @@
         <button class="tk-filter-btn" data-filter="overdue">Overdue</button>
         <button class="tk-filter-btn" data-filter="done">Delivered</button>
         <button class="tk-filter-btn" data-filter="cancelled">Cancelled</button>
+        {% if tasker_is_admin %}
+        <label class="tk-selall" title="Select every task on this board">
+            <input type="checkbox" id="tkSelectAll"> Select all
+        </label>
         <button id="tkCleanSelectedBtn" class="btn btn-sm btn-danger" style="display:none;">
             <i class="bi bi-trash3 me-1"></i> Delete selected (<span id="tkSelCount">0</span>)
         </button>
+        {% endif %}
         <input id="tkSearch" class="form-control ms-auto" style="max-width:260px;"
                placeholder="Search task no / client / item…">
     </div>
 
-    <div class="table-responsive">
-        <table class="table table-dark table-hover align-middle tk-table mb-0">
-            <thead>
-                <tr>
-                    {% if tasker_is_admin %}
-                    <th style="width:36px;"><input type="checkbox" id="tkSelectAll" title="Select all visible"></th>
-                    {% endif %}
-                    <th>Task</th>
-                    <th>Client</th>
-                    <th>Items</th>
-                    <th>Note before</th>
-                    <th>Deliver before</th>
-                    <th>Status</th>
-                    <th>Last action</th>
-                    <th class="text-end">Actions</th>
-                </tr>
-            </thead>
-            <tbody id="tkBoardBody">
-                <tr><td colspan="{{ 9 if tasker_is_admin else 8 }}" class="text-center text-secondary py-4">Loading…</td></tr>
-            </tbody>
-        </table>
+    <div class="row g-3" id="tkCards">
+        <!-- ---------------- ALL PENDING ---------------- -->
+        <div class="col-12 col-lg-6">
+            <div class="tk-card tk-card-pending" id="tkPendingCard">
+                <div class="tk-card-head">
+                    <div>
+                        <div class="tk-card-title"><i class="bi bi-hourglass-split me-2"></i>All Pending</div>
+                        <div class="tk-card-sub" id="tkPendingSub">Loading…</div>
+                    </div>
+                    <span class="tk-card-count" id="tkPendingCount">0</span>
+                </div>
+                <div class="tk-card-body" id="tkPendingBody">
+                    <div class="tk-card-empty">Loading…</div>
+                </div>
+            </div>
+        </div>
+        <!-- ---------------- COMPLETED ---------------- -->
+        <div class="col-12 col-lg-6">
+            <div class="tk-card tk-card-completed" id="tkCompletedCard">
+                <div class="tk-card-head">
+                    <div>
+                        <div class="tk-card-title"><i class="bi bi-check2-circle me-2"></i>Completed</div>
+                        <div class="tk-card-sub" id="tkCompletedSub">Delivered tasks — the sale is opened from here.</div>
+                    </div>
+                    <span class="tk-card-count" id="tkCompletedCount">0</span>
+                </div>
+                <div class="tk-card-body" id="tkCompletedBody">
+                    <div class="tk-card-empty">Loading…</div>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -406,5 +494,45 @@
     </div>
 </div>
 
-<script src="{{ url_for('static', filename='tasker.js') }}?v=6"></script>
+<!-- ===================== Open in Sale modal (delivered tasks) ===================== -->
+<div class="modal fade" id="tkSaleModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-receipt-cutoff me-2"></i>Open in Sale — <span id="tkSaleTaskNo"></span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-2"><span class="text-secondary" style="font-size:.78rem;">Client</span>
+                    <div class="fw-bold" id="tkSaleClient"></div>
+                </div>
+                <div class="mb-3">
+                    <div class="fw-bold" style="font-size:.84rem;">Items to prefill</div>
+                    <div id="tkSaleItems" class="text-secondary" style="font-size:.82rem;"></div>
+                </div>
+                <div id="tkSalePrev" class="mb-3" style="display:none; font-size:.8rem;"></div>
+
+                <div class="fw-bold mb-2" style="font-size:.84rem;">
+                    Which sale type is this delivery? <span class="text-danger">*</span>
+                </div>
+                <div id="tkSaleTypes"></div>
+                <div class="text-danger mt-2" id="tkSaleError" style="display:none; font-size:.82rem;"></div>
+
+                <div class="alert alert-secondary mt-3 mb-0" style="font-size:.78rem; background:#0f172a; border-color:#334155; color:#cbd5e1;">
+                    <i class="bi bi-shield-lock me-1"></i>
+                    Tasker stays isolated — this only opens the Sales screen prefilled; nothing is written
+                    to any sales, stock or ledger table.
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-success fw-bold" id="tkSaleOpenBtn" disabled>
+                    <i class="bi bi-box-arrow-up-right me-1"></i> Open in Sales
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="{{ url_for('static', filename='tasker.js') }}?v=7"></script>
 {% endblock %}

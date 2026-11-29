@@ -13,6 +13,9 @@
     var searchQ = '';
     var expanded = {};
     var selected = {};          // task id -> true (ticked rows, admin cleanup)
+    var detailData = {};        // task id -> full detail payload (items + timeline)
+    var movedId = null;         // task id just delivered — green flash in Completed
+    var salePick = null;        // sale-type key chosen in the Open in Sale modal
     var pollTimer = null;
     var tickTimer = null;
     var cleanNoticeUntil = 0;
@@ -29,12 +32,20 @@
     function selectedIds() {
         return Object.keys(selected).filter(function (k) { return selected[k]; }).map(Number);
     }
+    function setText(id, value) {
+        var el = $(id);
+        if (el) el.textContent = value;
+    }
+    // The delete chrome only exists for admins, so every lookup here is
+    // null-safe: on a plain user's page the elements are simply absent.
     function updateSelectionUI() {
         var ids = selectedIds();
-        $('tkSelCount').textContent = ids.length;
-        $('tkCleanSelCount').textContent = ids.length;
-        $('tkCleanSelectedBtn').style.display = (board.is_admin && ids.length) ? '' : 'none';
-        $('tkDeleteSelectedBtn').disabled = ids.length === 0;
+        setText('tkSelCount', ids.length);
+        setText('tkCleanSelCount', ids.length);
+        var selectedBtn = $('tkCleanSelectedBtn');
+        if (selectedBtn) selectedBtn.style.display = (board.is_admin && ids.length) ? '' : 'none';
+        var deleteBtn = $('tkDeleteSelectedBtn');
+        if (deleteBtn) deleteBtn.disabled = ids.length === 0;
         var boxes = document.querySelectorAll('.tk-select');
         var allChecked = boxes.length > 0;
         boxes.forEach(function (cb) { if (!cb.checked) allChecked = false; });
@@ -45,6 +56,10 @@
         return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
         });
+    }
+    function fmtWhen(value) {
+        if (!value) return '—';
+        return String(value).replace('T', ' ').slice(0, 16);
     }
 
     // ---------------------------------------------------------------- sound
@@ -119,8 +134,14 @@
             opts.body = JSON.stringify(opts.body);
         }
         return fetch(url, opts).then(function (r) {
-            if (r.status === 403) return r.json().then(function (j) { throw new Error(j.error || 'Not allowed'); });
-            return r.json();
+            return r.json().catch(function () { return {}; }).then(function (data) {
+                if (!r.ok) {
+                    var err = new Error((data && data.error) || 'Request failed (' + r.status + ')');
+                    err.status = r.status;
+                    throw err;
+                }
+                return data;
+            });
         });
     }
 
@@ -136,7 +157,7 @@
         if (!items.length) return '—';
         var first = items[0];
         var txt = esc(first.material_name) + ' ×' + esc(first.qty) + ' ' + esc(first.unit || '');
-        if (first.warranty) txt += ' <span class="text-secondary">(wty: ' + esc(first.warranty) + ')</span>';
+        txt += ' <span class="text-secondary">(wty: ' + esc(first.warranty || 'n/a') + ')</span>';
         if (items.length > 1) {
             txt += ' <span class="tk-link tk-detail-toggle" data-id="' + t.id + '">+' + (items.length - 1) + ' more</span>';
         }
@@ -151,13 +172,21 @@
             ['noted_at', 'Noted', s.noted_by],
         ];
         for (var i = 0; i < order.length; i++) {
-            if (order[i][0] && s[order[i][0]]) {
-                return order[i][1] + ' by ' + esc(order[i][2] || '?') +
-                    '<div class="text-secondary" style="font-size:.72rem;">' + esc(String(s[order[i][0]]).replace('T', ' ')) + '</div>';
+            if (s[order[i][0]]) {
+                return esc(order[i][1] + ' by ' + (order[i][2] || '?')) +
+                    ' · ' + esc(fmtWhen(s[order[i][0]]));
             }
         }
-        return '<span class="text-secondary">created by ' + esc(t.created_by || '?') + '</span>' +
-            '<div class="text-secondary" style="font-size:.72rem;">' + esc(String(t.created_at || '').replace('T', ' ')) + '</div>';
+        if (t.status === 'CANCELLED') {
+            return esc('Cancelled by ' + (t.cancelled_by || '?')) + ' · ' + esc(fmtWhen(t.cancelled_at));
+        }
+        return esc('Created by ' + (t.created_by || '?')) + ' · ' + esc(fmtWhen(t.created_at));
+    }
+    function saleMark(t) {
+        var so = t.sale_open;
+        if (!so) return '';
+        return '<span class="tk-entry-sale"><i class="bi bi-receipt me-1"></i>Sale: ' +
+            esc(so.label || 'Sale') + ' · ' + esc(so.by_user || '?') + ' · ' + esc(fmtWhen(so.at)) + '</span>';
     }
     function actionButtons(t) {
         var btns = [];
@@ -166,6 +195,11 @@
         if (next) {
             btns.push('<button class="btn btn-sm ' + next[2] + ' fw-bold tk-act" data-id="' + t.id +
                 '" data-action="' + next[0] + '">' + next[1] + '</button>');
+        }
+        if (t.status === 'DELIVERED' && board.can_open_sale) {
+            btns.push('<button class="btn btn-sm btn-outline-success fw-bold tk-open-sale" data-id="' + t.id + '">' +
+                (t.sale_open ? '<i class="bi bi-arrow-repeat me-1"></i>Sale again' : '<i class="bi bi-receipt me-1"></i>Open in Sale') +
+                '</button>');
         }
         if (board.is_admin) {
             btns.push('<button class="btn btn-sm btn-outline-warning tk-reset" data-id="' + t.id + '">Reset time</button>');
@@ -180,7 +214,17 @@
         btns.push('<button class="btn btn-sm btn-outline-light tk-detail-toggle" data-id="' + t.id + '">Detail</button>');
         return btns.join(' ');
     }
-    function detailRow(t) {
+
+    function deadlineCell(label, icon, iso, live) {
+        if (!iso) {
+            return '<span><i class="bi ' + icon + ' me-1"></i>' + label +
+                ' <span class="text-secondary">—</span></span>';
+        }
+        return '<span><i class="bi ' + icon + ' me-1"></i>' + label +
+            ' <span class="tk-count" data-dl="' + esc(iso) + '" data-live-alarm="' + (live ? '1' : '0') + '"></span></span>';
+    }
+
+    function entryDetail(t) {
         var items = (t.items || []).map(function (it, i) {
             return '<tr><td>' + (i + 1) + '</td><td>' + esc(it.material_name) +
                 (it.material_code ? ' <span class="text-secondary">(' + esc(it.material_code) + ')</span>' : '') +
@@ -189,7 +233,7 @@
         }).join('');
         var events = (t.events || []).slice().reverse().map(function (e) {
             return '<div class="tk-timeline-item"><strong>' + esc(e.event) + '</strong> — ' +
-                esc(e.by_user || 'system') + ' <span class="text-secondary">· ' + esc(String(e.at || '').replace('T', ' ')) + '</span>' +
+                esc(e.by_user || 'system') + ' <span class="text-secondary">· ' + esc(fmtWhen(e.at)) + '</span>' +
                 (e.detail ? '<div class="text-secondary">' + esc(e.detail) + '</div>' : '') + '</div>';
         }).join('');
         var resets = (t.deadline_resets || []).map(function (r) {
@@ -197,94 +241,181 @@
                 ' → ' + esc(String(r.new_deadline || 'cleared').replace('T', ' ')) + ' by ' + esc(r.by_user || '?') +
                 (r.reason ? ' (' + esc(r.reason) + ')' : '') + '</div>';
         }).join('');
-        var colspan = board.is_admin ? 9 : 8;
-        return '<tr class="tk-detail-row" data-for="' + t.id + '"><td colspan="' + colspan + '"><div class="tk-detail-box">' +
+        var cancelNote = (t.status === 'CANCELLED' && t.cancel_reason)
+            ? '<div class="mt-2 text-danger" style="font-size:.82rem;"><i class="bi bi-x-octagon me-1"></i><strong>Cancel reason:</strong> ' + esc(t.cancel_reason) + '</div>'
+            : '';
+        return '<div class="tk-detail-box">' +
             '<div class="row g-3"><div class="col-md-6">' +
             '<div class="fw-bold mb-1">Items</div><table class="table table-dark table-sm mb-0"><thead><tr><th>#</th><th>Material / brand</th><th>Qty</th><th>Warranty</th><th>Note</th></tr></thead><tbody>' +
-            items + '</tbody></table>' +
+            (items || '<tr><td colspan="5" class="text-secondary">No items</td></tr>') + '</tbody></table>' +
             (t.task_note ? '<div class="mt-2 text-secondary" style="font-size:.82rem;"><i class="bi bi-sticky me-1"></i>' + esc(t.task_note) + '</div>' : '') +
+            cancelNote +
             (resets ? '<div class="mt-2"><div class="fw-bold" style="font-size:.82rem;">Deadline resets (admin)</div>' + resets + '</div>' : '') +
             '</div><div class="col-md-6"><div class="fw-bold mb-1">Timeline</div><div class="tk-timeline">' + (events || '—') + '</div></div>' +
-            '</div></div></td></tr>';
+            '</div></div>';
+    }
+
+    function entry(t) {
+        var overdue = !!(t.note_overdue || t.delivery_overdue);
+        var liveDelivery = (t.status !== 'DELIVERED' && t.status !== 'CANCELLED');
+        var liveNote = (t.status === 'NEW');
+        var cls = ['tk-entry'];
+        if (overdue) cls.push('tk-entry-overdue');
+        if (t.status === 'CANCELLED') cls.push('tk-entry-cancelled');
+        if (movedId != null && String(movedId) === String(t.id)) cls.push('tk-entry-moved');
+        var html = '<div class="' + cls.join(' ') + '" data-row="' + t.id + '" data-id="' + t.id + '">' +
+            '<div class="tk-entry-top">' +
+            (board.is_admin ? '<div class="pt-1"><input type="checkbox" class="tk-select" data-id="' + t.id + '"' +
+                (selected[t.id] ? ' checked' : '') + '></div>' : '') +
+            '<div class="tk-entry-main">' +
+            '<div class="d-flex flex-wrap align-items-center gap-2">' +
+            '<span class="tk-entry-no tk-detail-toggle" data-id="' + t.id + '">' + esc(t.task_no) + '</span>' +
+            statusChip(t) +
+            '<span class="tk-entry-client">' + esc(t.client_name) + '</span>' +
+            (t.client_code ? '<span class="tk-entry-code">' + esc(t.client_code) + '</span>' : '') +
+            '</div>' +
+            '<div class="tk-entry-items">' + itemsSummary(t) + '</div>' +
+            '</div>' +
+            '<div class="tk-entry-actions">' + actionButtons(t) + '</div>' +
+            '</div>' +
+            '<div class="tk-entry-foot">' +
+            deadlineCell('Note', 'bi-hourglass', t.note_deadline_at, liveNote) +
+            deadlineCell('Deliver', 'bi-truck', t.delivery_deadline_at, liveDelivery) +
+            '<span><i class="bi bi-arrow-repeat me-1"></i>resets: ' + esc(t.deadline_reset_count || 0) + '</span>' +
+            '<span class="flex-grow-1" style="min-width:140px;"><i class="bi bi-clock-history me-1"></i>' + lastAction(t) + '</span>' +
+            saleMark(t) +
+            '</div>' +
+            (expanded[t.id] && detailData[t.id] ? entryDetail(detailData[t.id]) : '') +
+            '</div>';
+        return html;
+    }
+
+    function sortPending(a, b) {
+        var ac = a.status === 'CANCELLED' ? 1 : 0;
+        var bc = b.status === 'CANCELLED' ? 1 : 0;
+        if (ac !== bc) return ac - bc;
+        var ao = (a.note_alarm_on || a.delivery_alarm_on || a.note_overdue || a.delivery_overdue) ? 0 : 1;
+        var bo = (b.note_alarm_on || b.delivery_alarm_on || b.note_overdue || b.delivery_overdue) ? 0 : 1;
+        if (ao !== bo) return ao - bo;
+        var ad = a.delivery_deadline_at ? Date.parse(a.delivery_deadline_at) : Infinity;
+        var bd = b.delivery_deadline_at ? Date.parse(b.delivery_deadline_at) : Infinity;
+        if (ad !== bd) return ad - bd;
+        return Number(b.id) - Number(a.id);
+    }
+    function sortCompleted(a, b) {
+        var ad = a.stamps && a.stamps.delivered_at ? Date.parse(a.stamps.delivered_at) : 0;
+        var bd = b.stamps && b.stamps.delivered_at ? Date.parse(b.stamps.delivered_at) : 0;
+        if (ad !== bd) return bd - ad;
+        return Number(b.id) - Number(a.id);
     }
 
     function render() {
         var c = board.counters || {};
-        $('tkcTotal').textContent = c.total || 0;
-        $('tkcNew').textContent = c.new || 0;
-        $('tkcProgress').textContent = (c.noted || 0) + (c.loaded || 0) + (c.dispatched || 0);
-        $('tkcDelivered').textContent = c.delivered || 0;
-        $('tkcOverdue').textContent = c.overdue || 0;
+        setText('tkcTotal', c.total || 0);
+        setText('tkcNew', c.new || 0);
+        setText('tkcProgress', (c.noted || 0) + (c.loaded || 0) + (c.dispatched || 0));
+        setText('tkcDelivered', c.delivered || 0);
+        setText('tkcOverdue', c.overdue || 0);
 
+        var alarmBar = $('tkAlarmBar');
         if (c.overdue > 0) {
             var labels = (board.overdue_tasks || []).map(function (t) {
                 return t.task_no + ' (' + (t.kinds || []).join('+') + ')';
             });
-            $('tkAlarmText').textContent = c.overdue + ' deadline(s) missed — ' +
-                (labels.length ? labels.join(', ') : 'admin must reset the time');
+            setText('tkAlarmText', c.overdue + ' deadline(s) missed — ' +
+                (labels.length ? labels.join(', ') : 'admin must reset the time'));
             if (document.getElementById('amsTaskerAlarmBanner')) {
                 // The fixed global banner already carries the message and the
                 // sound button; avoid showing the same alarm twice.
-                $('tkAlarmBar').style.display = 'none';
-            } else {
-                $('tkAlarmBar').style.display = 'flex';
+                if (alarmBar) alarmBar.style.display = 'none';
+            } else if (alarmBar) {
+                alarmBar.style.display = 'flex';
             }
             alarmStart();
-        } else {
-            $('tkAlarmBar').style.display = 'none';
+        } else if (alarmBar) {
+            alarmBar.style.display = 'none';
             alarmStop();
         }
-        $('tkNewTaskBtn').style.display = board.is_admin ? '' : 'none';
-        $('tkCleanBtn').style.display = board.is_admin ? '' : 'none';
-        $('tkTestSirenBtn').style.display = board.is_admin ? '' : 'none';
+        var adminOnly = function (id, show) { var el = $(id); if (el) el.style.display = show ? '' : 'none'; };
+        adminOnly('tkNewTaskBtn', board.is_admin);
+        adminOnly('tkCleanBtn', board.is_admin);
+        adminOnly('tkTestSirenBtn', board.is_admin);
         if (board.cleanup && board.cleanup.deleted > 0) {
             cleanNoticeUntil = Date.now() + 60000;
             cleanNoticeText = 'Auto-clean removed ' + board.cleanup.deleted +
                 ' closed task(s). See Clean up → Recent cleanups for the permanent log.';
         }
-        if (cleanNoticeText && Date.now() < cleanNoticeUntil) {
-            $('tkCleanNotice').style.display = 'block';
-            $('tkCleanNotice').textContent = cleanNoticeText;
-        } else {
-            $('tkCleanNotice').style.display = 'none';
+        var notice = $('tkCleanNotice');
+        if (notice) {
+            if (cleanNoticeText && Date.now() < cleanNoticeUntil) {
+                notice.style.display = 'block';
+                notice.textContent = cleanNoticeText;
+            } else {
+                notice.style.display = 'none';
+            }
         }
 
-        var body = $('tkBoardBody');
-        var colCount = board.is_admin ? 9 : 8;
-        if (!board.tasks.length) {
-            body.innerHTML = '<tr><td colspan="' + colCount + '" class="text-center text-secondary py-4">No tasks' +
-                (filter !== 'all' || searchQ ? ' match this filter.' : ' yet.') + '</td></tr>';
-            updateSelectionUI();
-            return;
+        // ---- split: COMPLETED = DELIVERED only; everything else (CANCELLED
+        // included) stays on the pending side of the board.
+        var pending = board.tasks.filter(function (t) { return t.status !== 'DELIVERED'; });
+        var completed = board.tasks.filter(function (t) { return t.status === 'DELIVERED'; });
+        pending.sort(sortPending);
+        completed.sort(sortCompleted);
+
+        // Drop ticks for tasks that are no longer on the board.
+        var live = {};
+        board.tasks.forEach(function (t) { live[t.id] = true; });
+        Object.keys(selected).forEach(function (id) { if (!live[id]) delete selected[id]; });
+
+        var pendingBody = $('tkPendingBody');
+        var completedBody = $('tkCompletedBody');
+        var filtered = (filter !== 'all' || !!searchQ);
+        if (pendingBody) {
+            pendingBody.innerHTML = pending.length
+                ? pending.map(entry).join('')
+                : '<div class="tk-card-empty">' + (filtered
+                    ? 'No pending tasks match this filter.'
+                    : 'No pending tasks — the floor is clear.') + '</div>';
         }
-        body.innerHTML = board.tasks.map(function (t) {
-            var overdue = t.note_overdue || t.delivery_overdue;
-            var row = '<tr class="' + (overdue ? 'tk-row-overdue' : '') + '" data-row="' + t.id + '">' +
-                (board.is_admin ? '<td><input type="checkbox" class="tk-select" data-id="' + t.id + '"' +
-                    (selected[t.id] ? ' checked' : '') + '></td>' : '') +
-                '<td><span class="fw-bold tk-link tk-detail-toggle" data-id="' + t.id + '">' + esc(t.task_no) + '</span>' +
-                '<div class="text-secondary" style="font-size:.72rem;">#' + esc(t.id) + ' · resets: ' + esc(t.deadline_reset_count || 0) + '</div></td>' +
-                '<td><div class="fw-semibold">' + esc(t.client_name) + '</div>' +
-                (t.client_code ? '<div class="text-secondary" style="font-size:.74rem;">' + esc(t.client_code) + '</div>' : '') + '</td>' +
-                '<td style="max-width:240px;">' + itemsSummary(t) + '</td>' +
-                '<td>' + (t.note_deadline_at
-                    ? '<span class="tk-count" data-dl="' + esc(t.note_deadline_at) + '" data-live-alarm="' +
-                      (t.status === 'NEW' ? '1' : '0') + '"></span>'
-                    : '<span class="text-secondary">—</span>') +
-                (t.note_overdue ? ' <i class="bi bi-bell-fill text-danger"></i>' : '') + '</td>' +
-                '<td>' + (t.delivery_deadline_at
-                    ? '<span class="tk-count" data-dl="' + esc(t.delivery_deadline_at) + '" data-live-alarm="' +
-                      ((t.status !== 'DELIVERED' && t.status !== 'CANCELLED') ? '1' : '0') + '"></span>'
-                    : '<span class="text-secondary">—</span>') +
-                (t.delivery_overdue ? ' <i class="bi bi-bell-fill text-danger"></i>' : '') + '</td>' +
-                '<td>' + statusChip(t) + '</td>' +
-                '<td style="font-size:.8rem;">' + lastAction(t) + '</td>' +
-                '<td class="text-end text-nowrap">' + actionButtons(t) + '</td></tr>';
-            if (expanded[t.id]) row += detailRow(t);
-            return row;
-        }).join('');
+        if (completedBody) {
+            completedBody.innerHTML = completed.length
+                ? completed.map(entry).join('')
+                : '<div class="tk-card-empty">' + (filtered
+                    ? 'No completed tasks match this filter.'
+                    : 'Nothing completed yet.') + '</div>';
+        }
+
+        var cancelledN = pending.filter(function (t) { return t.status === 'CANCELLED'; }).length;
+        var overdueN = pending.filter(function (t) {
+            return !!(t.note_alarm_on || t.delivery_alarm_on || t.note_overdue || t.delivery_overdue);
+        }).length;
+        var openN = pending.length - cancelledN;
+        setText('tkPendingCount', pending.length);
+        setText('tkCompletedCount', completed.length);
+        var sub = openN + ' open';
+        if (cancelledN) sub += ' · ' + cancelledN + ' cancelled';
+        if (overdueN) sub += ' · ' + overdueN + ' overdue';
+        setText('tkPendingSub', sub);
+        setText('tkCompletedSub', completed.length
+            ? completed.length + ' delivered — open the sale from here.'
+            : 'Delivered tasks — the sale is opened from here.');
+
+        var pendingCard = $('tkPendingCard');
+        if (pendingCard) pendingCard.classList.toggle('tk-card-has-alarm', c.overdue > 0);
+
         updateSelectionUI();
         tick();
+    }
+
+    function scheduleMovedClear() {
+        if (movedId == null) return;
+        var id = movedId;
+        setTimeout(function () {
+            if (String(movedId) !== String(id)) return;
+            movedId = null;
+            var el = document.querySelector('.tk-entry-moved[data-row="' + id + '"]');
+            if (el) el.classList.remove('tk-entry-moved');
+        }, 2600);
     }
 
     function loadBoard() {
@@ -293,26 +424,26 @@
         api(url).then(function (data) {
             board = data;
             render();
-            // refresh open detail rows
-            Object.keys(expanded).forEach(function (id) {
-                if (expanded[id]) loadDetail(id, true);
-            });
+            refreshOpenDetails();
+            scheduleMovedClear();
         }).catch(function () { /* transient — next poll retries */ });
     }
 
-    function loadDetail(id, keepOpen) {
+    function refreshOpenDetails() {
+        var ids = Object.keys(expanded).filter(function (k) { return expanded[k]; });
+        if (!ids.length) return;
+        Promise.all(ids.map(function (id) {
+            return fetch('/tasker/api/tasks/' + id).then(function (r) { return r.json(); })
+                .then(function (t) { if (t && t.id != null) detailData[id] = t; })
+                .catch(function () {});
+        })).then(function () { render(); });
+    }
+
+    function loadDetail(id) {
         api('/tasker/api/tasks/' + id).then(function (t) {
             expanded[id] = true;
-            // replace the task in board with full data for rendering detail
-            for (var i = 0; i < board.tasks.length; i++) {
-                if (String(board.tasks[i].id) === String(id)) { board.tasks[i] = t; break; }
-            }
-            if (keepOpen) {
-                var existing = document.querySelector('.tk-detail-row[data-for="' + id + '"]');
-                if (existing) existing.outerHTML = detailRow(t);
-            } else {
-                render();
-            }
+            detailData[id] = t;
+            render();
         }).catch(function () {});
     }
 
@@ -441,8 +572,14 @@
             searchTimer = setTimeout(function () { searchQ = e.target.value.trim(); loadBoard(); }, 300);
         });
 
-        // board actions (delegated)
-        $('tkBoardBody').addEventListener('click', function (e) {
+        // board actions (delegated to the two-card container)
+        var cardsEl = $('tkCards');
+        if (cardsEl) cardsEl.addEventListener('click', function (e) {
+            var saleBtn = e.target.closest('.tk-open-sale');
+            if (saleBtn) {
+                openSaleModal(saleBtn.getAttribute('data-id'));
+                return;
+            }
             var act = e.target.closest('.tk-act');
             if (act) {
                 var id = act.getAttribute('data-id');
@@ -456,7 +593,16 @@
                 }
                 act.disabled = true;
                 api('/tasker/api/tasks/' + id + '/action', { method: 'POST', body: { action: action, note: note } })
-                    .then(function () { loadBoard(); })
+                    .then(function () {
+                        if (action === 'delivered') {
+                            // The entry must land at the top of Completed with a
+                            // green flash, and its detail must collapse.
+                            expanded[id] = false;
+                            delete detailData[id];
+                            movedId = id;
+                        }
+                        loadBoard();
+                    })
                     .catch(function (err) { alert(err.message || 'Action failed'); act.disabled = false; });
                 return;
             }
@@ -475,16 +621,16 @@
                 var did = det.getAttribute('data-id');
                 if (expanded[did]) {
                     expanded[did] = false;
-                    var row = document.querySelector('.tk-detail-row[data-for="' + did + '"]');
-                    if (row) row.remove();
+                    delete detailData[did];
+                    render();
                 } else {
-                    loadDetail(did, false);
+                    loadDetail(did);
                 }
             }
         });
 
         // row selection (admin cleanup)
-        $('tkBoardBody').addEventListener('change', function (e) {
+        if (cardsEl) cardsEl.addEventListener('change', function (e) {
             var cb = e.target.closest('.tk-select');
             if (!cb) return;
             var id = cb.getAttribute('data-id');
@@ -636,10 +782,16 @@
         });
 
         // ---------------------------------------------------- cleanup (admin)
-        $('tkCleanBtn').addEventListener('click', openCleanModal);
-        $('tkCleanSelectedBtn').addEventListener('click', function () {
+        // The selection chrome exists only on an admin's page — bind defensively.
+        var cleanBtn = $('tkCleanBtn');
+        if (cleanBtn) cleanBtn.addEventListener('click', openCleanModal);
+        var cleanSelectedBtn = $('tkCleanSelectedBtn');
+        if (cleanSelectedBtn) cleanSelectedBtn.addEventListener('click', function () {
             openCleanModal();
-            setTimeout(function () { $('tkDeleteSelectedBtn').focus(); }, 450);
+            setTimeout(function () {
+                var btn = $('tkDeleteSelectedBtn');
+                if (btn) btn.focus();
+            }, 450);
         });
 
         $('tkDeleteConfirm').addEventListener('input', function () {
@@ -663,7 +815,8 @@
             });
         });
 
-        $('tkDeleteSelectedBtn').addEventListener('click', function () {
+        var deleteSelectedBtn = $('tkDeleteSelectedBtn');
+        if (deleteSelectedBtn) deleteSelectedBtn.addEventListener('click', function () {
             var ids = selectedIds();
             if (!ids.length) return;
             var answer = window.prompt('Type DELETE to permanently delete ' + ids.length + ' selected task(s):');
@@ -766,6 +919,18 @@
             });
         });
 
+        // open in sale modal (delivered tasks only)
+        var saleTypesEl = $('tkSaleTypes');
+        if (saleTypesEl) saleTypesEl.addEventListener('change', function (e) {
+            var radio = e.target.closest('input[name="tkSaleType"]');
+            if (!radio) return;
+            salePick = radio.value;
+            showError('tkSaleError', '');
+            renderSaleTypes();
+        });
+        var saleOpenBtn = $('tkSaleOpenBtn');
+        if (saleOpenBtn) saleOpenBtn.addEventListener('click', confirmSale);
+
         // live updates
         loadBoard();
         tickTimer = setInterval(tick, 1000);
@@ -789,6 +954,81 @@
             }, 60000);
         })();
     });
+
+    // --------------------------------------------------- open in sale modal
+    function renderSaleTypes() {
+        var types = board.sale_types || [];
+        $('tkSaleTypes').innerHTML = types.map(function (t) {
+            var on = salePick === t.key;
+            return '<label class="tk-sale-type' + (on ? ' tk-sale-type-active' : '') + '" data-key="' + esc(t.key) + '">' +
+                '<input type="radio" name="tkSaleType" value="' + esc(t.key) + '"' + (on ? ' checked' : '') + '>' +
+                '<span class="tk-sale-type-body">' +
+                '<span class="tk-sale-type-label">' + esc(t.label) +
+                (t.paid ? ' <span class="tk-chip" style="background:#15803d;color:#fff;font-size:.66rem;">paid now</span>' : '') +
+                '</span>' +
+                '<span class="tk-sale-type-hint">' + esc(t.hint || '') + '</span>' +
+                '</span></label>';
+        }).join('');
+        $('tkSaleOpenBtn').disabled = !salePick;
+        var label = '';
+        (types || []).forEach(function (t) { if (t.key === salePick) label = t.label; });
+        $('tkSaleOpenBtn').innerHTML = '<i class="bi bi-box-arrow-up-right me-1"></i> ' +
+            (label ? 'Open in Sales — ' + esc(label) : 'Open in Sales');
+    }
+
+    function openSaleModal(id) {
+        var t = findTask(id);
+        if (!t) return;
+        salePick = null;
+        $('tkSaleModal').dataset.taskId = id;
+        $('tkSaleTaskNo').textContent = t.task_no || ('#' + id);
+        $('tkSaleClient').textContent = (t.client_name || '—') + (t.client_code ? ' (' + t.client_code + ')' : '');
+        var items = t.items || [];
+        $('tkSaleItems').innerHTML = items.length
+            ? items.map(function (it) {
+                return '<div><i class="bi bi-box-seam me-1"></i>' + esc(it.material_name) +
+                    ' × ' + esc(it.qty) + ' ' + esc(it.unit || '') + '</div>';
+            }).join('')
+            : '<div class="text-warning">No item lines on this task — the sheet will open empty.</div>';
+        var prev = $('tkSalePrev');
+        if (t.sale_open) {
+            prev.style.display = 'block';
+            prev.innerHTML = '<i class="bi bi-receipt me-1"></i>Previously opened as <strong>' +
+                esc(t.sale_open.label || 'Sale') + '</strong> by ' + esc(t.sale_open.by_user || '?') +
+                ' · ' + esc(fmtWhen(t.sale_open.at));
+        } else {
+            prev.style.display = 'none';
+            prev.innerHTML = '';
+        }
+        showError('tkSaleError', '');
+        renderSaleTypes();
+        new bootstrap.Modal($('tkSaleModal')).show();
+    }
+
+    function confirmSale() {
+        var id = $('tkSaleModal').dataset.taskId;
+        if (!salePick) {
+            showError('tkSaleError', 'Choose a sale type first.');
+            return;
+        }
+        showError('tkSaleError', '');
+        var btn = $('tkSaleOpenBtn');
+        btn.disabled = true;
+        var original = btn.innerHTML;
+        btn.innerHTML = 'Opening…';
+        api('/tasker/api/tasks/' + id + '/open_sale', { method: 'POST', body: { sale_type: salePick } })
+            .then(function (data) {
+                if (!data || !data.url) throw new Error('The Sales link could not be built.');
+                // Same tab on purpose: a new tab is blocked inside the
+                // sandboxed preview iframe.
+                window.location.assign(data.url);
+            })
+            .catch(function (err) {
+                btn.disabled = false;
+                btn.innerHTML = original;
+                showError('tkSaleError', err.message || 'Could not open the sale.');
+            });
+    }
 
     // ------------------------------------------------------- cleanup helpers
     function cleanupBody(dryRun) {

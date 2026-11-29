@@ -11,6 +11,103 @@ def _parse_filter_date(value):
     return parsed
 
 
+# ---------------------------------------------------------------------------
+# Tasker hand-off — a validated, read-only prefill for the New Sale sheet.
+# The Tasker board sends `new_sale=1&sale_type=<category>&client_code=…&
+# client_name=…&task_no=…&items=[{name,qty,unit}]`.  This helper only builds
+# the same dict shape ``_collect_direct_sale_form_draft()`` produces so the
+# page's existing ``applyAddSaleDraft()`` + ``modal.show()`` resume path can
+# open the sheet prefilled.  It writes NOTHING (no database, no session) and
+# returns ``None`` for anything malformed, so a hand-edited link is simply an
+# ordinary Sales page.
+# ---------------------------------------------------------------------------
+_HANDOFF_TRUTHY = ('1', 'true', 'yes', 'on')
+# Category aliases live in app/services/constants.py, outside this module's
+# import bundle, so resolve the table lazily and fall back to an empty map.
+_handoff_aliases = None
+
+
+def _handoff_category_aliases():
+    global _handoff_aliases
+    if _handoff_aliases is None:
+        try:
+            from app.services.constants import _SALE_CATEGORY_ALIASES as aliases
+            _handoff_aliases = dict(aliases or {})
+        except Exception:
+            _handoff_aliases = {}
+    return _handoff_aliases
+
+
+def _sale_prefill_from_args(args):
+    if (args.get('new_sale') or '').strip().lower() not in _HANDOFF_TRUTHY:
+        return None
+
+    raw_category = (args.get('sale_type') or '').strip()
+    category = None
+    if raw_category in SALE_CATEGORY_CHOICES:
+        category = raw_category
+    else:
+        category = _handoff_category_aliases().get(raw_category.lower())
+    if not category:
+        return None
+
+    client_code = (args.get('client_code') or '').strip()
+    client_name = (args.get('client_name') or '').strip()
+    if not client_code and not client_name:
+        return None
+
+    items = []
+    raw_items = (args.get('items') or '').strip()
+    if raw_items:
+        try:
+            parsed = json.loads(raw_items)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, list):
+            for raw in parsed:
+                if len(items) >= 25:
+                    break
+                if not isinstance(raw, dict):
+                    continue
+                name = str(raw.get('name') or raw.get('product_name') or '').strip()
+                if not name:
+                    continue
+                qty = str(raw.get('qty') or '').strip() or '1'
+                items.append({
+                    'product_name': name[:160],
+                    'alternate_material': '',
+                    'qty': qty,
+                    'unit_rate': '',
+                    'ignore_booking': False,
+                })
+
+    task_no = (args.get('task_no') or '').strip()[:30]
+    return {
+        'mode': 'add',
+        'sale_id': None,
+        'category': category,
+        'client_code': client_code,
+        'client_name': client_name,
+        'manual_client_name': '',
+        'driver_name': '',
+        'sale_date': datetime.now(PK_TZ).strftime('%Y-%m-%d %H:%M'),
+        'manual_bill_no': '',
+        'note': (f'Tasker {task_no}' if task_no else 'Tasker')[:300],
+        'photo_url': '',
+        'amount': '',
+        'paid_amount': '0',
+        'discount': '0',
+        'discount_reason': '',
+        'delivery_rent': '',
+        'delivery_persons': [],
+        'allow_negative_stock': False,
+        'has_bill': False,
+        'create_invoice': False,
+        'track_as_cash': False,
+        'items': items,
+    }
+
+
 @bp.route('/direct_sales')
 @login_required
 def direct_sales_page():
@@ -256,6 +353,10 @@ def direct_sales_page():
 
     sale_form_draft = session.pop('direct_sale_form_draft', None)
     resume_mode = (request.args.get('resume') or '').strip().lower()
+    handoff_draft = _sale_prefill_from_args(request.args)
+    if handoff_draft:
+        sale_form_draft = handoff_draft
+        resume_mode = 'add'
     hold_drafts = DirectSaleDraft.query.order_by(DirectSaleDraft.updated_at.desc()).limit(200).all()
 
     # Open Cement items are stocked in KG but may be sold by the keg; the sheet

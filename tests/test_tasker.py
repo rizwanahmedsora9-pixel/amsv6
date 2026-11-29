@@ -108,10 +108,26 @@ def test_page_renders_for_plain_user(desk, clerk):
     resp = clerk.get('/tasker')
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert 'tkBoardBody' in html
+    # Two-card board: ALL PENDING + COMPLETED; the old single table is gone.
+    assert 'id="tkPendingBody"' in html
+    assert 'id="tkCompletedBody"' in html
+    assert 'tkBoardBody' not in html
     assert 'New Task' in html  # button exists (hidden by JS for non-admins)
-    # The admin-only selection column is not rendered at all for a plain user.
+    # The admin-only selection chrome is not rendered at all for a plain user.
     assert 'id="tkSelectAll"' not in html
+    assert 'id="tkCleanSelectedBtn"' not in html
+
+
+def test_page_renders_selection_chrome_for_admin(desk):
+    _, admin = desk
+    html = admin.get('/tasker').get_data(as_text=True)
+    assert 'id="tkPendingBody"' in html and 'id="tkCompletedBody"' in html
+    assert 'id="tkSelectAll"' in html
+    assert 'id="tkCleanSelectedBtn"' in html
+    assert 'Select all' in html
+    # The sale-type modal exists; its rows come from the board payload.
+    assert 'id="tkSaleModal"' in html
+    assert 'Tasker stays isolated' in html
 
 
 # ---------------------------------------------------------------------------
@@ -598,3 +614,218 @@ def test_requests_without_id_are_not_deduplicated(desk):
     _create(admin)
     _create(admin)
     assert admin.get('/tasker/api/board').get_json()['counters']['total'] == 2
+
+
+# ---------------------------------------------------------------------------
+# Open in Sale — Part B hand-off (Tasker asks the type, Sales screen opens prefilled)
+# ---------------------------------------------------------------------------
+SALE_CATEGORY_BY_KEY = {
+    'cash': 'Cash',
+    'due': 'Credit Customer',
+    'booking': 'Booking Delivery',
+    'booking_due': 'Mixed Transaction',
+    'open_khata': 'Open Khata',
+}
+
+
+def _delivered_task(admin, clerk, **over):
+    task = _create(admin, **over)
+    _deliver(clerk, task['id'])
+    return task
+
+
+def test_open_in_sale_only_after_delivery(desk, clerk):
+    app, admin = desk
+    task = _create(admin)
+
+    early = clerk.post(f"/tasker/api/tasks/{task['id']}/open_sale", json={'sale_type': 'cash'})
+    assert early.status_code == 400
+    assert early.get_json()['error'] == 'Only a DELIVERED task can be opened in Sale.'
+
+    _deliver(clerk, task['id'])
+    bad = clerk.post(f"/tasker/api/tasks/{task['id']}/open_sale", json={'sale_type': 'free_bee'})
+    assert bad.status_code == 400
+    assert bad.get_json()['error'] == (
+        'Choose a sale type: cash, due, booking, booking + due, open khata.'
+    )
+    missing = clerk.post(f"/tasker/api/tasks/{task['id']}/open_sale", json={})
+    assert missing.status_code == 400
+    assert missing.get_json()['success'] is False
+
+
+def test_open_in_sale_builds_a_prefilled_link_for_every_sale_type(desk, clerk):
+    app, admin = desk
+    task = _delivered_task(admin, clerk)
+    with app.app_context():
+        db.session.add(Client(code='CL-OPEN-1', name='Open Sale Client'))
+        db.session.commit()
+
+    with app.app_context():
+        client = Client.query.filter_by(code='CL-OPEN-1').one()
+        # The task was snapshotted with a code, so no master lookup is needed.
+        assert client.code
+
+    from urllib.parse import parse_qs, urlsplit
+    for key, category in SALE_CATEGORY_BY_KEY.items():
+        resp = clerk.post(f"/tasker/api/tasks/{task['id']}/open_sale", json={'sale_type': key})
+        assert resp.status_code == 200, resp.get_json()
+        data = resp.get_json()
+        assert data['success'] is True
+        assert data['sale_type'] == key
+        assert data['category'] == category
+        assert data['label']
+        query = parse_qs(urlsplit(data['url']).query)
+        assert query['new_sale'] == ['1']
+        assert query['sale_type'] == [category]
+        assert query['task_no'] == [task['task_no']]
+        assert query['client_code'] == ['C-1']
+        assert 'task_no=' in data['url']
+
+    with app.app_context():
+        events = TaskerEvent.query.filter_by(task_id=task['id'], event='SALE_OPEN').all()
+        assert len(events) == len(SALE_CATEGORY_BY_KEY)
+        # The event carries Tasker's own short label, never a sales value.
+        assert {e.detail for e in events} == {'Cash', 'Due', 'Booking', 'Booking + Due', 'Open Khata'}
+        assert {e.by_user for e in events} == {'TaskerClerk'}
+
+
+def test_open_in_sale_writes_no_sales_data(desk, clerk):
+    from models import DirectSale, DirectSaleItem
+
+    app, admin = desk
+    with app.app_context():
+        db.session.add(Client(code='C-1', name='Test Client'))
+        db.session.commit()
+        before = DirectSale.query.count()
+        before_items = DirectSaleItem.query.count()
+
+    task = _delivered_task(admin, clerk)
+    resp = clerk.post(f"/tasker/api/tasks/{task['id']}/open_sale", json={'sale_type': 'booking'})
+    assert resp.status_code == 200
+    assert resp.get_json()['url'].startswith('/direct_sales?')
+
+    with app.app_context():
+        assert DirectSale.query.count() == before
+        assert DirectSaleItem.query.count() == before_items
+        # The only write is Tasker's own event row.
+        assert TaskerEvent.query.filter_by(task_id=task['id'], event='SALE_OPEN').count() == 1
+
+
+def test_board_exposes_sale_types_and_the_opened_mark(desk, clerk):
+    app, admin = desk
+    task = _delivered_task(admin, clerk)
+
+    board = clerk.get('/tasker/api/board').get_json()
+    assert board['can_open_sale'] is True
+    assert [t['key'] for t in board['sale_types']] == list(SALE_CATEGORY_BY_KEY)
+    # A plain user with Sales rights can hand off (the stage buttons are open
+    # to any signed-in user, and so is the Sales screen for this account).
+    row = board['tasks'][0]
+    assert row['sale_open'] is None
+
+    assert clerk.post(f"/tasker/api/tasks/{task['id']}/open_sale",
+                      json={'sale_type': 'due'}).status_code == 200
+    board = clerk.get('/tasker/api/board').get_json()
+    mark = board['tasks'][0]['sale_open']
+    assert mark['label'] == 'Due'
+    assert mark['by_user'] == 'TaskerClerk'
+    assert mark['at']
+
+    # The latest hand-off wins (one grouped query, one mark per task).
+    admin.post(f"/tasker/api/tasks/{task['id']}/open_sale", json={'sale_type': 'cash'})
+    board = admin.get('/tasker/api/board').get_json()
+    assert board['tasks'][0]['sale_open']['label'] == 'Cash'
+    assert board['tasks'][0]['sale_open']['by_user'] == 'TaskerAdmin'
+
+
+def test_open_in_sale_follows_the_sales_permission(desk, clerk):
+    app, admin = desk
+    task = _delivered_task(admin, clerk)
+    clerk_id = None
+    with app.app_context():
+        user = User.query.filter_by(username='TaskerClerk').one()
+        user.can_manage_sales = False
+        db.session.commit()
+        clerk_id = user.id
+    assert clerk_id
+
+    board = clerk.get('/tasker/api/board').get_json()
+    assert board['can_open_sale'] is False
+
+    denied = clerk.post(f"/tasker/api/tasks/{task['id']}/open_sale", json={'sale_type': 'cash'})
+    assert denied.status_code == 403
+    assert denied.get_json()['error'] == 'You cannot open Sales.'
+    with app.app_context():
+        assert TaskerEvent.query.filter_by(task_id=task['id'], event='SALE_OPEN').count() == 0
+
+    # The admin still can (admin/root bypass the flag through _user_can).
+    assert admin.get('/tasker/api/board').get_json()['can_open_sale'] is True
+
+
+def _sales_fixture(tmp_path, monkeypatch):
+    monkeypatch.setenv('APP_DB_PATH', str(tmp_path / 'sales-open.db'))
+    monkeypatch.setenv('AMS_SCHEMA_VERSION', 'v44')
+    monkeypatch.setenv('DB_HEALTH_SNAPSHOT_PATH', str(tmp_path / 'health.json'))
+    monkeypatch.setenv('SECRET_KEY', 'tasker-open-sale-test')
+    monkeypatch.setenv('DEFAULT_ADMIN_USER', 'OpenSaleAdmin')
+    monkeypatch.setenv('DEFAULT_ADMIN_PASSWORD', 'open-sale-pass-1')
+    app = create_app({'TESTING': True, 'INSTANCE_PATH': tmp_path / 'instance',
+                      'ENABLE_BACKGROUND_WORKERS': False, 'DAILY_BACKUP_SCHEDULER': False,
+                      'SESSION_COOKIE_SECURE': False})
+    assert not app.config.get('AMS_BOOTSTRAP_ERROR')
+    web = app.test_client()
+    assert web.post('/login', data={'username': 'OpenSaleAdmin',
+                                    'password': 'open-sale-pass-1'}).status_code == 302
+    return app, web
+
+
+def test_sales_screen_accepts_the_hand_off_link(tmp_path, monkeypatch):
+    app, web = _sales_fixture(tmp_path, monkeypatch)
+    task = _create(web, client_code='C-9', client_name='Handoff Client')
+    _deliver(web, task['id'])
+
+    resp = web.post(f"/tasker/api/tasks/{task['id']}/open_sale", json={'sale_type': 'cash'})
+    assert resp.status_code == 200, resp.get_json()
+    url = resp.get_json()['url']
+
+    page = web.get(url)
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert '"category": "Cash"' in html
+    assert f'Tasker {task["task_no"]}' in html
+    assert 'Maple Cement 50kg' in html
+    assert '"qty": "100"' in html
+    # The resume path that opens the sheet is the page's existing one.
+    assert '"mode": "add"' in html
+
+
+def test_sales_page_ignores_a_broken_hand_off(tmp_path, monkeypatch):
+    app, web = _sales_fixture(tmp_path, monkeypatch)
+
+    bad = [
+        '?new_sale=1&sale_type=NotAType&client_name=X',
+        '?new_sale=1&sale_type=',                          # no type at all
+        '?new_sale=1&sale_type=Cash',                      # no client at all
+        '?new_sale=0&sale_type=Cash&client_name=X',
+        '?sale_type=Cash&client_name=X',
+    ]
+    for query in bad:
+        resp = web.get('/direct_sales' + query)
+        assert resp.status_code == 200, query
+        html = resp.get_data(as_text=True)
+        assert '"mode": "add"' not in html, query
+
+    # Junk items are simply dropped — the page still opens, the client and the
+    # type are kept, and no material line is invented.
+    for junk in ('not-json', '[1,2,3]', '%7B%7D'):
+        resp = web.get('/direct_sales?new_sale=1&sale_type=Cash&client_name=X&items=' + junk)
+        assert resp.status_code == 200, junk
+        assert '"product_name": ""' not in resp.get_data(as_text=True)
+
+    # A good link (category alias accepted) still prefills.
+    resp = web.get('/direct_sales?new_sale=1&sale_type=credit&client_name=Ali&items='
+                   '%5B%7B%22name%22%3A%22Tiles%22%2C%22qty%22%3A5%7D%5D')
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert '"category": "Credit Customer"' in html
+    assert 'Tiles' in html
