@@ -266,6 +266,96 @@ def fmt_num(value):
     return int(f) if f == int(f) else f
 
 
+def _format_timing_duration(abs_seconds: int, include_total_mins: bool = False):
+    """Format a non-negative duration in seconds for before/after deadline text.
+
+    Returns ``(duration_text, abs_minutes)``.
+    """
+    abs_seconds = max(0, int(abs_seconds))
+    if abs_seconds == 0:
+        return '0 mins', 0
+    if abs_seconds < 60:
+        return f'{abs_seconds} sec', 0
+    total_mins = (abs_seconds + 30) // 60
+    if total_mins < 60:
+        unit = 'min' if total_mins == 1 else 'mins'
+        return f'{total_mins} {unit}', total_mins
+    if total_mins < 1440:
+        hours, mins = divmod(total_mins, 60)
+        base = f'{hours}h {mins}m' if mins else f'{hours}h'
+        if include_total_mins:
+            return f'{base} ({total_mins} mins)', total_mins
+        return base, total_mins
+    days, rem = divmod(total_mins, 1440)
+    hours, mins = divmod(rem, 60)
+    parts = [f'{days}d']
+    if hours:
+        parts.append(f'{hours}h')
+    if mins:
+        parts.append(f'{mins}m')
+    return ' '.join(parts), total_mins
+
+
+def compute_timing(deadline_at, actual_at, verb='Delivered', include_total_mins=False):
+    """Frozen timing summary comparing an actual stamp against its deadline.
+
+    Returns ``None`` while ``actual_at`` is unset (the stage has not finished).
+    Once stamped, the result never moves — the clock is stopped at ``actual_at``
+    and permanently records how many minutes before or after the deadline it
+    happened.
+    """
+    if actual_at is None:
+        return None
+    if deadline_at is None:
+        return {
+            'state': 'no_deadline',
+            'diff_seconds': None,
+            'diff_minutes': None,
+            'abs_minutes': None,
+            'at': iso(actual_at),
+            'deadline_at': None,
+            'duration': '',
+            'label': f'{verb} (no deadline)',
+            'short_label': f'{verb} · no deadline',
+        }
+    diff_seconds = int(round((actual_at - deadline_at).total_seconds()))
+    if diff_seconds == 0:
+        return {
+            'state': 'on_time',
+            'diff_seconds': 0,
+            'diff_minutes': 0,
+            'abs_minutes': 0,
+            'at': iso(actual_at),
+            'deadline_at': iso(deadline_at),
+            'duration': '0 mins',
+            'label': f'{verb} on time',
+            'short_label': 'On time',
+        }
+    abs_sec = abs(diff_seconds)
+    duration, abs_mins = _format_timing_duration(
+        abs_sec, include_total_mins=include_total_mins
+    )
+    if diff_seconds < 0:
+        state = 'before'
+        rel = 'before deadline'
+        diff_mins = -abs_mins
+    else:
+        state = 'after'
+        rel = 'after deadline'
+        diff_mins = abs_mins
+    return {
+        'state': state,
+        'diff_seconds': diff_seconds,
+        'diff_minutes': diff_mins,
+        'abs_minutes': abs_mins,
+        'at': iso(actual_at),
+        'deadline_at': iso(deadline_at),
+        'duration': duration,
+        'label': f'{verb} {duration} {rel}',
+        'short_label': f'{duration} {rel}',
+    }
+
+
 # ---------------------------------------------------------------------------
 # Serialisation
 # ---------------------------------------------------------------------------
@@ -285,6 +375,30 @@ def item_to_dict(item: TaskerItem):
 
 def task_to_dict(task: TaskerTask, with_items=True):
     now = pk_model_now()
+    note_timing = (
+        compute_timing(task.note_deadline_at, task.noted_at, verb='Noted', include_total_mins=False)
+        if task.noted_at else None
+    )
+    if task.status == 'DELIVERED':
+        delivery_timing = compute_timing(
+            task.delivery_deadline_at,
+            task.delivered_at,
+            verb='Delivered',
+            include_total_mins=True,
+        ) or {
+            'state': 'no_deadline',
+            'diff_seconds': None,
+            'diff_minutes': None,
+            'abs_minutes': None,
+            'at': None,
+            'deadline_at': iso(task.delivery_deadline_at),
+            'duration': '',
+            'label': 'Delivered',
+            'short_label': 'Delivered',
+        }
+    else:
+        delivery_timing = None
+
     data = {
         'id': task.id,
         'task_no': task.task_no,
@@ -298,6 +412,8 @@ def task_to_dict(task: TaskerTask, with_items=True):
         'delivery_overdue': delivery_overdue_now(task, now),
         'note_alarm_on': bool(task.note_alarm_on),
         'delivery_alarm_on': bool(task.delivery_alarm_on),
+        'note_timing': note_timing,
+        'delivery_timing': delivery_timing,
         'deadline_reset_count': task.deadline_reset_count or 0,
         'stamps': {
             'noted_by': task.noted_by, 'noted_at': iso(task.noted_at),

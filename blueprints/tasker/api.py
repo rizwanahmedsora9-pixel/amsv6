@@ -32,6 +32,7 @@ from ._common import (
     build_sale_url,
     can_open_sale,
     cleanup_to_dict,
+    compute_timing,
     delete_tasks,
     event_to_dict,
     get_or_create_settings,
@@ -427,9 +428,22 @@ def api_task_action(task_id):
         task.status = to_status
         setattr(task, f'{stamp}_by', current_user.username)
         setattr(task, f'{stamp}_at', now)
-        if action == 'delivered' and note:
-            task.delivered_note = note[:300]
-        log_event(task, to_status, note)
+        event_detail = note
+        if action == 'delivered':
+            if note:
+                task.delivered_note = note[:300]
+            timing = compute_timing(
+                task.delivery_deadline_at, now, verb='Delivered', include_total_mins=True
+            )
+            if timing and timing.get('label'):
+                event_detail = f"{timing['label']} — {note}" if note else timing['label']
+        elif action == 'noted' and task.note_deadline_at:
+            timing = compute_timing(
+                task.note_deadline_at, now, verb='Noted', include_total_mins=False
+            )
+            if timing and timing.get('label'):
+                event_detail = f"{timing['label']} — {note}" if note else timing['label']
+        log_event(task, to_status, event_detail)
     elif action == 'cancel':
         if not is_admin():
             return jsonify({'success': False, 'error': 'Admin only.'}), 403
