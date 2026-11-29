@@ -190,41 +190,207 @@
     }
     function actionButtons(t) {
         var btns = [];
-        var next = { NEW: ['noted', 'Noted', 'btn-info'], NOTED: ['loaded', 'Loaded', 'btn-warning'],
-                     LOADED: ['dispatched', 'Dispatched', 'btn-primary'], DISPATCHED: ['delivered', 'Delivered', 'btn-success'] }[t.status];
+        var next = {
+            NEW: ['noted', 'Noted', 'tk-btn-noted'],
+            NOTED: ['loaded', 'Loaded', 'tk-btn-loaded'],
+            LOADED: ['dispatched', 'Dispatched', 'tk-btn-dispatched'],
+            DISPATCHED: ['delivered', 'Delivered', 'tk-btn-delivered'],
+        }[t.status];
         if (next) {
-            btns.push('<button class="btn btn-sm ' + next[2] + ' fw-bold tk-act" data-id="' + t.id +
+            btns.push('<button class="btn btn-sm tk-btn ' + next[2] + ' tk-act" data-id="' + t.id +
                 '" data-action="' + next[0] + '">' + next[1] + '</button>');
         }
         if (t.status === 'DELIVERED' && board.can_open_sale) {
-            btns.push('<button class="btn btn-sm btn-outline-success fw-bold tk-open-sale" data-id="' + t.id + '">' +
+            var saleCls = t.sale_open ? 'tk-btn-sale-again' : 'tk-btn-sale';
+            btns.push('<button class="btn btn-sm tk-btn ' + saleCls + ' tk-open-sale" data-id="' + t.id + '">' +
                 (t.sale_open ? '<i class="bi bi-arrow-repeat me-1"></i>Sale again' : '<i class="bi bi-receipt me-1"></i>Open in Sale') +
                 '</button>');
         }
         if (board.is_admin) {
-            btns.push('<button class="btn btn-sm btn-outline-warning tk-reset" data-id="' + t.id + '">Reset time</button>');
+            if (t.status !== 'DELIVERED') {
+                btns.push('<button class="btn btn-sm tk-btn tk-btn-reset tk-reset" data-id="' + t.id + '">Reset time</button>');
+            }
             if (t.status !== 'CANCELLED' && t.status !== 'DELIVERED') {
-                btns.push('<button class="btn btn-sm btn-outline-danger tk-act" data-id="' + t.id + '" data-action="cancel">Cancel</button>');
+                btns.push('<button class="btn btn-sm tk-btn tk-btn-danger-soft tk-act" data-id="' + t.id + '" data-action="cancel">Cancel</button>');
             }
             if (t.status === 'CANCELLED') {
-                btns.push('<button class="btn btn-sm btn-outline-success tk-act" data-id="' + t.id + '" data-action="reopen">Reopen</button>');
+                btns.push('<button class="btn btn-sm tk-btn tk-btn-reopen tk-act" data-id="' + t.id + '" data-action="reopen">Reopen</button>');
             }
-            btns.push('<button class="btn btn-sm btn-outline-danger tk-del" data-id="' + t.id + '" title="Delete task (admin only)"><i class="bi bi-trash3"></i></button>');
+            btns.push('<button class="btn btn-sm tk-btn tk-btn-danger-soft tk-del" data-id="' + t.id + '" title="Delete task (admin only)"><i class="bi bi-trash3"></i></button>');
         }
-        btns.push('<button class="btn btn-sm btn-outline-light tk-detail-toggle" data-id="' + t.id + '">Detail</button>');
+        btns.push('<button class="btn btn-sm tk-btn tk-btn-detail tk-detail-toggle" data-id="' + t.id + '">Detail</button>');
         return btns.join(' ');
+    }
+
+    function fmtTimingDuration(absSec, includeTotalMins) {
+        absSec = Math.max(0, Math.round(absSec));
+        if (absSec === 0) return '0 mins';
+        if (absSec < 60) return absSec + ' sec';
+        var totalMins = Math.floor((absSec + 30) / 60);
+        if (totalMins < 60) return totalMins + (totalMins === 1 ? ' min' : ' mins');
+        if (totalMins < 1440) {
+            var h = Math.floor(totalMins / 60);
+            var m = totalMins % 60;
+            var base = m ? (h + 'h ' + m + 'm') : (h + 'h');
+            return includeTotalMins ? (base + ' (' + totalMins + ' mins)') : base;
+        }
+        var d = Math.floor(totalMins / 1440);
+        var rem = totalMins % 1440;
+        var dh = Math.floor(rem / 60);
+        var dm = rem % 60;
+        var parts = [d + 'd'];
+        if (dh) parts.push(dh + 'h');
+        if (dm) parts.push(dm + 'm');
+        return parts.join(' ');
+    }
+
+    function resolveTiming(serverTiming, deadlineIso, actualIso, verb, includeTotalMins) {
+        if (serverTiming && serverTiming.label) return serverTiming;
+        if (!actualIso) return null;
+        if (!deadlineIso) {
+            return {
+                state: 'no_deadline',
+                at: actualIso,
+                deadline_at: null,
+                label: verb + ' (no deadline)',
+                short_label: verb + ' · no deadline',
+            };
+        }
+        var dlMs = Date.parse(deadlineIso);
+        var actMs = Date.parse(actualIso);
+        if (isNaN(dlMs) || isNaN(actMs)) {
+            return { state: 'no_deadline', at: actualIso, deadline_at: deadlineIso, label: verb, short_label: verb };
+        }
+        var diffSec = Math.round((actMs - dlMs) / 1000);
+        if (diffSec === 0) {
+            return {
+                state: 'on_time',
+                at: actualIso,
+                deadline_at: deadlineIso,
+                label: verb + ' on time',
+                short_label: 'On time',
+            };
+        }
+        var dur = fmtTimingDuration(Math.abs(diffSec), includeTotalMins);
+        var before = diffSec < 0;
+        return {
+            state: before ? 'before' : 'after',
+            at: actualIso,
+            deadline_at: deadlineIso,
+            label: verb + ' ' + dur + (before ? ' before deadline' : ' after deadline'),
+            short_label: dur + (before ? ' before deadline' : ' after deadline'),
+        };
+    }
+
+    function timingTooltip(timing, verb) {
+        if (!timing) return '';
+        var bits = [];
+        if (timing.deadline_at) bits.push('Deadline: ' + fmtWhen(timing.deadline_at));
+        if (timing.at) bits.push(verb + ': ' + fmtWhen(timing.at));
+        return bits.join(' · ');
+    }
+
+    function deliveryTimingBadge(t) {
+        var s = t.stamps || {};
+        var timing = resolveTiming(t.delivery_timing, t.delivery_deadline_at, s.delivered_at, 'Delivered', true);
+        if (!timing) {
+            return '<span class="tk-timing-pill tk-timing-neutral"><i class="bi bi-check-circle-fill"></i>Delivered</span>';
+        }
+        var cls = 'tk-timing-neutral';
+        var icon = 'bi-check-circle-fill';
+        if (timing.state === 'before' || timing.state === 'on_time') {
+            cls = 'tk-timing-early';
+            icon = 'bi-check-circle-fill';
+        } else if (timing.state === 'after') {
+            cls = 'tk-timing-late';
+            icon = 'bi-exclamation-circle-fill';
+        }
+        var tip = timingTooltip(timing, 'Delivered');
+        return '<span class="tk-timing-pill ' + cls + '"' +
+            (tip ? ' title="' + esc(tip) + '"' : '') +
+            '><i class="bi ' + icon + '"></i>' + esc(timing.label) + '</span>';
+    }
+
+    function noteTimingBadge(t) {
+        var s = t.stamps || {};
+        var timing = resolveTiming(t.note_timing, t.note_deadline_at, s.noted_at, 'Noted', false);
+        if (!timing) return '';
+        var cls = 'tk-note-neutral';
+        var icon = 'bi-check2';
+        if (timing.state === 'before' || timing.state === 'on_time') {
+            cls = 'tk-note-early';
+            icon = 'bi-check2-circle';
+        } else if (timing.state === 'after') {
+            cls = 'tk-note-late';
+            icon = 'bi-exclamation-circle';
+        }
+        var tip = timingTooltip(timing, 'Noted');
+        return '<span class="tk-note-timing ' + cls + '"' +
+            (tip ? ' title="' + esc(tip) + '"' : '') +
+            '><i class="bi ' + icon + '"></i>' + esc(timing.label) + '</span>';
     }
 
     function deadlineCell(label, icon, iso, live) {
         if (!iso) {
-            return '<span><i class="bi ' + icon + ' me-1"></i>' + label +
+            return '<span class="tk-dl-item"><i class="bi ' + icon + ' me-1"></i>' + label +
                 ' <span class="text-secondary">—</span></span>';
         }
-        return '<span><i class="bi ' + icon + ' me-1"></i>' + label +
+        return '<span class="tk-dl-item"><i class="bi ' + icon + ' me-1"></i>' + label +
             ' <span class="tk-count" data-dl="' + esc(iso) + '" data-live-alarm="' + (live ? '1' : '0') + '"></span></span>';
     }
 
+    function noteTimingCell(t) {
+        var s = t.stamps || {};
+        // Once noted, stop the note clock and show frozen before/after deadline.
+        if (t.note_timing || s.noted_at) {
+            return noteTimingBadge(t);
+        }
+        // Terminal tasks without a note stamp stay stopped (never tick).
+        if (t.status === 'DELIVERED') {
+            return '<span class="tk-timing-stopped"><i class="bi bi-hourglass me-1"></i>Note —</span>';
+        }
+        if (t.status === 'CANCELLED') {
+            return '<span class="tk-timing-stopped"><i class="bi bi-pause-circle me-1"></i>Note stopped' +
+                (t.note_deadline_at ? ' (' + esc(fmtWhen(t.note_deadline_at)) + ')' : '') + '</span>';
+        }
+        return deadlineCell('Note', 'bi-hourglass', t.note_deadline_at, true);
+    }
+
+    function deliveryTimingCell(t) {
+        // When delivered, STOP the clock and keep showing how many minutes
+        // before or after the deadline the delivery finished.
+        if (t.status === 'DELIVERED') {
+            return deliveryTimingBadge(t);
+        }
+        if (t.status === 'CANCELLED') {
+            return '<span class="tk-timing-stopped"><i class="bi bi-pause-circle me-1"></i>Deliver stopped' +
+                (t.delivery_deadline_at ? ' (' + esc(fmtWhen(t.delivery_deadline_at)) + ')' : '') + '</span>';
+        }
+        return deadlineCell('Deliver', 'bi-truck', t.delivery_deadline_at, true);
+    }
+
     function entryDetail(t) {
+        var s = t.stamps || {};
+        var timingRows = [];
+        if (t.delivery_deadline_at || s.delivered_at) {
+            var dRow = '<div><strong>Delivery:</strong> ' +
+                (t.delivery_deadline_at ? 'Deadline ' + esc(fmtWhen(t.delivery_deadline_at)) : 'No deadline');
+            if (s.delivered_at) dRow += ' · Delivered ' + esc(fmtWhen(s.delivered_at));
+            if (t.status === 'DELIVERED') dRow += ' ' + deliveryTimingBadge(t);
+            dRow += '</div>';
+            timingRows.push(dRow);
+        }
+        if (t.note_deadline_at || s.noted_at) {
+            var nRow = '<div><strong>Note:</strong> ' +
+                (t.note_deadline_at ? 'Deadline ' + esc(fmtWhen(t.note_deadline_at)) : 'No deadline');
+            if (s.noted_at) nRow += ' · Noted ' + esc(fmtWhen(s.noted_at)) + ' ' + noteTimingBadge(t);
+            nRow += '</div>';
+            timingRows.push(nRow);
+        }
+        var timingBar = timingRows.length
+            ? '<div class="tk-detail-timing">' + timingRows.join('') + '</div>'
+            : '';
+
         var items = (t.items || []).map(function (it, i) {
             return '<tr><td>' + (i + 1) + '</td><td>' + esc(it.material_name) +
                 (it.material_code ? ' <span class="text-secondary">(' + esc(it.material_code) + ')</span>' : '') +
@@ -245,6 +411,7 @@
             ? '<div class="mt-2 text-danger" style="font-size:.82rem;"><i class="bi bi-x-octagon me-1"></i><strong>Cancel reason:</strong> ' + esc(t.cancel_reason) + '</div>'
             : '';
         return '<div class="tk-detail-box">' +
+            timingBar +
             '<div class="row g-3"><div class="col-md-6">' +
             '<div class="fw-bold mb-1">Items</div><table class="table table-dark table-sm mb-0"><thead><tr><th>#</th><th>Material / brand</th><th>Qty</th><th>Warranty</th><th>Note</th></tr></thead><tbody>' +
             (items || '<tr><td colspan="5" class="text-secondary">No items</td></tr>') + '</tbody></table>' +
@@ -257,12 +424,17 @@
 
     function entry(t) {
         var overdue = !!(t.note_overdue || t.delivery_overdue);
-        var liveDelivery = (t.status !== 'DELIVERED' && t.status !== 'CANCELLED');
-        var liveNote = (t.status === 'NEW');
         var cls = ['tk-entry'];
         if (overdue) cls.push('tk-entry-overdue');
         if (t.status === 'CANCELLED') cls.push('tk-entry-cancelled');
+        if (t.status === 'DELIVERED') {
+            var dt = resolveTiming(t.delivery_timing, t.delivery_deadline_at, (t.stamps || {}).delivered_at, 'Delivered', true);
+            cls.push(dt && dt.state === 'after' ? 'tk-entry-done-late' : 'tk-entry-done-ontime');
+        }
         if (movedId != null && String(movedId) === String(t.id)) cls.push('tk-entry-moved');
+        var footTiming = t.status === 'DELIVERED'
+            ? (deliveryTimingCell(t) + noteTimingCell(t))
+            : (noteTimingCell(t) + deliveryTimingCell(t));
         var html = '<div class="' + cls.join(' ') + '" data-row="' + t.id + '" data-id="' + t.id + '">' +
             '<div class="tk-entry-top">' +
             (board.is_admin ? '<div class="pt-1"><input type="checkbox" class="tk-select" data-id="' + t.id + '"' +
@@ -279,8 +451,7 @@
             '<div class="tk-entry-actions">' + actionButtons(t) + '</div>' +
             '</div>' +
             '<div class="tk-entry-foot">' +
-            deadlineCell('Note', 'bi-hourglass', t.note_deadline_at, liveNote) +
-            deadlineCell('Deliver', 'bi-truck', t.delivery_deadline_at, liveDelivery) +
+            footTiming +
             '<span><i class="bi bi-arrow-repeat me-1"></i>resets: ' + esc(t.deadline_reset_count || 0) + '</span>' +
             '<span class="flex-grow-1" style="min-width:140px;"><i class="bi bi-clock-history me-1"></i>' + lastAction(t) + '</span>' +
             saleMark(t) +
@@ -316,6 +487,8 @@
         setText('tkcProgress', (c.noted || 0) + (c.loaded || 0) + (c.dispatched || 0));
         setText('tkcDelivered', c.delivered || 0);
         setText('tkcOverdue', c.overdue || 0);
+        var overdueCard = $('tkcOverdueCard');
+        if (overdueCard) overdueCard.classList.toggle('tk-stat-danger-active', (c.overdue || 0) > 0);
 
         var alarmBar = $('tkAlarmBar');
         if (c.overdue > 0) {
@@ -396,9 +569,24 @@
         if (cancelledN) sub += ' · ' + cancelledN + ' cancelled';
         if (overdueN) sub += ' · ' + overdueN + ' overdue';
         setText('tkPendingSub', sub);
-        setText('tkCompletedSub', completed.length
-            ? completed.length + ' delivered — open the sale from here.'
-            : 'Delivered tasks — the sale is opened from here.');
+        var doneOnTime = 0;
+        var doneLate = 0;
+        completed.forEach(function (t) {
+            var dt = resolveTiming(t.delivery_timing, t.delivery_deadline_at, (t.stamps || {}).delivered_at, 'Delivered', true);
+            if (!dt) return;
+            if (dt.state === 'before' || dt.state === 'on_time') doneOnTime += 1;
+            else if (dt.state === 'after') doneLate += 1;
+        });
+        var completedSub = 'Delivered tasks — the sale is opened from here.';
+        if (completed.length) {
+            var timingParts = [];
+            if (doneOnTime) timingParts.push(doneOnTime + ' on time');
+            if (doneLate) timingParts.push(doneLate + ' late');
+            completedSub = completed.length + ' delivered' +
+                (timingParts.length ? ' (' + timingParts.join(' · ') + ')' : '') +
+                ' — open the sale from here.';
+        }
+        setText('tkCompletedSub', completedSub);
 
         var pendingCard = $('tkPendingCard');
         if (pendingCard) pendingCard.classList.toggle('tk-card-has-alarm', c.overdue > 0);
@@ -511,7 +699,7 @@
             '<div class="col-4 col-md-2"><input class="form-control tk-item-unit" placeholder="Unit"></div>' +
             '<div class="col-4 col-md-2"><input class="form-control tk-item-wty" placeholder="Warranty"></div>' +
             '<div class="col-4 col-md-1"><input class="form-control tk-item-note" placeholder="Note"></div>' +
-            '<div class="col-4 col-md-1"><button type="button" class="btn btn-sm btn-outline-danger tk-item-remove w-100"><i class="bi bi-x-lg"></i></button></div>';
+            '<div class="col-4 col-md-1"><button type="button" class="btn btn-sm tk-btn tk-btn-danger-soft tk-item-remove w-100"><i class="bi bi-x-lg"></i></button></div>';
         $('tkItemRows').appendChild(div);
         var nameInput = div.querySelector('.tk-item-name');
         var list = div.querySelector('.tk-combo-list');
@@ -964,7 +1152,7 @@
                 '<input type="radio" name="tkSaleType" value="' + esc(t.key) + '"' + (on ? ' checked' : '') + '>' +
                 '<span class="tk-sale-type-body">' +
                 '<span class="tk-sale-type-label">' + esc(t.label) +
-                (t.paid ? ' <span class="tk-chip" style="background:#15803d;color:#fff;font-size:.66rem;">paid now</span>' : '') +
+                (t.paid ? ' <span class="tk-chip tk-chip-DELIVERED" style="font-size:.66rem;">paid now</span>' : '') +
                 '</span>' +
                 '<span class="tk-sale-type-hint">' + esc(t.hint || '') + '</span>' +
                 '</span></label>';

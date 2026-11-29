@@ -829,3 +829,161 @@ def test_sales_page_ignores_a_broken_hand_off(tmp_path, monkeypatch):
     html = resp.get_data(as_text=True)
     assert '"category": "Credit Customer"' in html
     assert 'Tiles' in html
+
+
+# ---------------------------------------------------------------------------
+# Frozen delivery & note timing (clock stops on completion; before/after DL)
+# ---------------------------------------------------------------------------
+def test_compute_timing_formats_before_after_on_time_and_no_deadline():
+    from datetime import datetime
+    from blueprints.tasker._common import compute_timing
+
+    dl = datetime(2026, 11, 29, 14, 0, 0)
+
+    assert compute_timing(dl, None) is None
+
+    no_dl = compute_timing(None, dl, verb='Delivered', include_total_mins=True)
+    assert no_dl['state'] == 'no_deadline'
+    assert no_dl['label'] == 'Delivered (no deadline)'
+
+    exact = compute_timing(dl, dl, verb='Delivered', include_total_mins=True)
+    assert exact['state'] == 'on_time'
+    assert exact['diff_seconds'] == 0
+    assert exact['diff_minutes'] == 0
+    assert exact['label'] == 'Delivered on time'
+
+    sec_early = compute_timing(dl, dl - timedelta(seconds=25), verb='Delivered', include_total_mins=True)
+    assert sec_early['state'] == 'before'
+    assert sec_early['diff_seconds'] == -25
+    assert sec_early['label'] == 'Delivered 25 sec before deadline'
+
+    sec_late = compute_timing(dl, dl + timedelta(seconds=15), verb='Delivered', include_total_mins=True)
+    assert sec_late['state'] == 'after'
+    assert sec_late['diff_seconds'] == 15
+    assert sec_late['label'] == 'Delivered 15 sec after deadline'
+
+    one_min = compute_timing(dl, dl - timedelta(minutes=1), verb='Delivered', include_total_mins=True)
+    assert one_min['state'] == 'before'
+    assert one_min['diff_minutes'] == -1
+    assert one_min['label'] == 'Delivered 1 min before deadline'
+
+    mins_early = compute_timing(dl, dl - timedelta(minutes=18), verb='Delivered', include_total_mins=True)
+    assert mins_early['state'] == 'before'
+    assert mins_early['abs_minutes'] == 18
+    assert mins_early['diff_minutes'] == -18
+    assert mins_early['label'] == 'Delivered 18 mins before deadline'
+
+    mins_late = compute_timing(dl, dl + timedelta(minutes=12), verb='Delivered', include_total_mins=True)
+    assert mins_late['state'] == 'after'
+    assert mins_late['abs_minutes'] == 12
+    assert mins_late['diff_minutes'] == 12
+    assert mins_late['label'] == 'Delivered 12 mins after deadline'
+
+    hours_early = compute_timing(dl, dl - timedelta(hours=1, minutes=15), verb='Delivered', include_total_mins=True)
+    assert hours_early['state'] == 'before'
+    assert hours_early['abs_minutes'] == 75
+    assert hours_early['label'] == 'Delivered 1h 15m (75 mins) before deadline'
+
+    note_hours = compute_timing(dl, dl - timedelta(hours=1, minutes=15), verb='Noted', include_total_mins=False)
+    assert note_hours['label'] == 'Noted 1h 15m before deadline'
+
+    days_late = compute_timing(dl, dl + timedelta(days=1, hours=2, minutes=5), verb='Delivered', include_total_mins=True)
+    assert days_late['state'] == 'after'
+    assert days_late['label'] == 'Delivered 1d 2h 5m after deadline'
+
+
+def test_delivered_task_stops_timer_and_exposes_before_and_after_deadline(desk, clerk):
+    app, admin = desk
+    now = pk_model_now()
+
+    # 1) Delivered BEFORE deadline (18 mins early)
+    early_task = _create(
+        admin,
+        note_deadline_at=(now + timedelta(minutes=20)).isoformat(timespec='seconds'),
+        delivery_deadline_at=(now + timedelta(minutes=18)).isoformat(timespec='seconds'),
+    )
+    assert early_task['delivery_timing'] is None
+    assert early_task['note_timing'] is None
+
+    # Mark NOTED -> note_timing freezes, delivery_timing stays None while pending
+    noted_resp = clerk.post(f"/tasker/api/tasks/{early_task['id']}/action", json={'action': 'noted'})
+    assert noted_resp.status_code == 200
+    noted_data = noted_resp.get_json()['task']
+    assert noted_data['note_timing']['state'] == 'before'
+    assert 'before deadline' in noted_data['note_timing']['label']
+    assert noted_data['delivery_timing'] is None
+
+    # Finish delivery -> delivery_timing freezes with before-deadline summary
+    for act in ('loaded', 'dispatched', 'delivered'):
+        r = clerk.post(f"/tasker/api/tasks/{early_task['id']}/action",
+                       json={'action': act, 'note': 'handed over' if act == 'delivered' else ''})
+        assert r.status_code == 200
+
+    # Pin exact stamps so we prove the timing stays frozen even after the
+    # deadline has long passed in wall-clock time.
+    with app.app_context():
+        row = TaskerTask.query.get(early_task['id'])
+        row.delivery_deadline_at = now - timedelta(hours=2)
+        row.delivered_at = row.delivery_deadline_at - timedelta(minutes=18)
+        db.session.commit()
+
+    board = clerk.get('/tasker/api/board').get_json()
+    early_row = next(t for t in board['tasks'] if t['id'] == early_task['id'])
+    assert early_row['delivery_overdue'] is False
+    assert early_row['delivery_timing']['state'] == 'before'
+    assert early_row['delivery_timing']['abs_minutes'] == 18
+    assert early_row['delivery_timing']['label'] == 'Delivered 18 mins before deadline'
+
+    detail = clerk.get(f"/tasker/api/tasks/{early_task['id']}").get_json()
+    assert detail['delivery_timing']['label'] == 'Delivered 18 mins before deadline'
+    del_ev = [e for e in detail['events'] if e['event'] == 'DELIVERED'][-1]
+    assert 'before deadline' in del_ev['detail']
+    assert 'handed over' in del_ev['detail']
+
+    # 2) Delivered AFTER deadline (25 mins late)
+    late_task = _create(
+        admin,
+        note_deadline_at=(now - timedelta(minutes=40)).isoformat(timespec='seconds'),
+        delivery_deadline_at=(now - timedelta(minutes=25)).isoformat(timespec='seconds'),
+    )
+    assert clerk.get('/tasker/api/alarm_state').get_json()['overdue_count'] >= 1
+    _deliver(clerk, late_task['id'])
+    # Alarm drops once delivered, while late timing stays recorded permanently.
+    assert clerk.get('/tasker/api/alarm_state').get_json()['overdue_count'] == 0
+
+    with app.app_context():
+        row = TaskerTask.query.get(late_task['id'])
+        row.delivery_deadline_at = now - timedelta(minutes=25)
+        row.delivered_at = now
+        db.session.commit()
+
+    board = clerk.get('/tasker/api/board').get_json()
+    late_row = next(t for t in board['tasks'] if t['id'] == late_task['id'])
+    assert late_row['delivery_overdue'] is False
+    assert late_row['delivery_timing']['state'] == 'after'
+    assert late_row['delivery_timing']['abs_minutes'] == 25
+    assert late_row['delivery_timing']['label'] == 'Delivered 25 mins after deadline'
+
+    # 3) Delivered with NO deadline -> stopped neutral label
+    no_dl_task = _create(admin, note_deadline_at=None, delivery_deadline_at=None)
+    _deliver(clerk, no_dl_task['id'])
+    no_dl_detail = clerk.get(f"/tasker/api/tasks/{no_dl_task['id']}").get_json()
+    assert no_dl_detail['delivery_timing']['state'] == 'no_deadline'
+    assert no_dl_detail['delivery_timing']['label'] == 'Delivered (no deadline)'
+
+
+def test_tasker_page_has_theme_tokens_and_vivid_button_classes(desk):
+    _, admin = desk
+    html = admin.get('/tasker').get_data(as_text=True)
+    assert 'tasker.js?v=8' in html
+    assert 'html[data-theme="light"]' in html
+    assert 'tk-timing-early' in html
+    assert 'tk-timing-late' in html
+    assert 'tk-btn-amber' in html
+    assert 'tk-btn-sale' in html
+    assert 'tk-btn-danger' in html
+    # Inside the Tasker board block itself, no dim outline buttons remain.
+    board_start = html.index('id="tkCleanBtn"')
+    board_end = html.index('tasker.js?v=8')
+    assert 'btn-outline-' not in html[board_start:board_end]
+

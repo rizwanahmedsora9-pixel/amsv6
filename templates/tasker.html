@@ -1,143 +1,958 @@
 {% extends "layout.html" %}
 {% block content %}
 <style>
-    .tk-panel { background: #1e293b; border: 1px solid #475569; border-radius: 14px; overflow: hidden; }
-    .tk-stat { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 12px 16px; }
-    .tk-stat-label { color: #aab8ca; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
-    .tk-stat-value { color: #fff; font-size: clamp(1.05rem, 2vw, 1.5rem); font-weight: 700; }
-    .tk-stat-danger { border-color: #dc3545; box-shadow: 0 0 12px rgba(220,53,69,.45); }
-    .tk-stat-danger .tk-stat-value { color: #ff6b6b; }
-    .tk-table { min-width: 980px; }
-    .tk-table th { white-space: nowrap; font-size: .78rem; color: #aab8ca; }
-    .tk-table td { vertical-align: middle; }
-    .tk-row-overdue { background: rgba(220, 53, 69, .16) !important; animation: tk-pulse 1.6s ease-in-out infinite; }
-    .tk-row-overdue td:first-child { border-left: 4px solid #dc3545; }
-    @keyframes tk-pulse {
-        0%, 100% { background-color: rgba(220, 53, 69, .12); }
-        50% { background-color: rgba(220, 53, 69, .30); }
-    }
-    .tk-chip { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: .74rem; font-weight: 600; white-space: nowrap; }
-    .tk-chip-NEW { background: #334155; color: #e2e8f0; }
-    .tk-chip-NOTED { background: #1d4ed8; color: #fff; }
-    .tk-chip-LOADED { background: #b45309; color: #fff; }
-    .tk-chip-DISPATCHED { background: #6d28d9; color: #fff; }
-    .tk-chip-DELIVERED { background: #15803d; color: #fff; }
-    .tk-chip-CANCELLED { background: #475569; color: #cbd5e1; }
-    .tk-chip-OVERDUE { background: #dc3545; color: #fff; animation: tk-pulse 1.6s ease-in-out infinite; }
-    .tk-count { font-variant-numeric: tabular-nums; }
-    .tk-count-warn { color: #f8b71e; font-weight: 700; }
-    .tk-count-danger { color: #ff6b6b; font-weight: 700; }
-    .tk-combo-wrap { position: relative; }
-    .tk-combo-list { position: absolute; z-index: 1080; left: 0; right: 0; top: 100%; max-height: 220px; overflow-y: auto;
-        background: #0f172a; border: 1px solid #475569; border-radius: 8px; margin-top: 4px; display: none; }
-    .tk-combo-item { padding: 8px 12px; cursor: pointer; font-size: .86rem; color: #e2e8f0; }
-    .tk-combo-item:hover, .tk-combo-item.tk-active { background: #1d4ed8; color: #fff; }
-    .tk-combo-item .tk-combo-code { color: #94a3b8; font-size: .74rem; margin-left: 8px; }
-    .tk-combo-item:hover .tk-combo-code, .tk-combo-item.tk-active .tk-combo-code { color: #dbeafe; }
-    .tk-filter-btn { border: 1px solid #475569; background: #0f172a; color: #cbd5e1; border-radius: 999px;
-        padding: 5px 14px; font-size: .8rem; }
-    .tk-filter-btn.active { background: #f8b71e; border-color: #f8b71e; color: #1e293b; font-weight: 700; }
-    .tk-alarm-bar { background: #7f1d1d; border: 2px solid #dc3545; color: #fff; border-radius: 12px;
-        padding: 12px 18px; display: none; align-items: center; gap: 12px; animation: tk-alarm-flash .8s ease-in-out infinite; }
-    @keyframes tk-alarm-flash {
-        0%, 100% { background: #7f1d1d; box-shadow: 0 0 0 0 rgba(220,53,69,0); }
-        50% { background: #dc2626; box-shadow: 0 0 28px rgba(220,53,69,.85); }
-    }
-    .tk-detail-box { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 14px; }
-    .tk-timeline { border-left: 2px solid #475569; margin-left: 8px; padding-left: 16px; }
-    .tk-timeline-item { position: relative; margin-bottom: 10px; font-size: .82rem; }
-    .tk-timeline-item::before { content: ''; position: absolute; left: -21px; top: 5px; width: 10px; height: 10px;
-        border-radius: 50%; background: #f8b71e; }
-    .tk-item-qty { white-space: nowrap; }
-    .form-control, .form-select { background: #0f172a; border-color: #475569; color: #e2e8f0; }
-    .form-control:focus, .form-select:focus { background: #0f172a; color: #fff; border-color: #f8b71e; box-shadow: 0 0 0 .2rem rgba(248,185,30,.18); }
-    .tk-quick-chip { border: 1px solid #475569; background: #1e293b; color: #cbd5e1; border-radius: 999px;
-        padding: 2px 10px; font-size: .72rem; cursor: pointer; }
-    .tk-quick-chip:hover { background: #f8b71e; color: #1e293b; border-color: #f8b71e; }
-    .modal-content { background: #1e293b; border: 1px solid #475569; }
-    .modal-header, .modal-footer { border-color: #475569; }
-    .tk-link { color: #f8b71e; text-decoration: none; cursor: pointer; }
-    .tk-link:hover { text-decoration: underline; }
-    .tk-clean-box { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
-    .tk-clean-box h6 { color: #f8b71e; font-size: .86rem; text-transform: uppercase; letter-spacing: .04em; }
-    .tk-clean-notice { background: #14532d; border: 1px solid #22c55e; color: #dcfce7; border-radius: 10px; padding: 10px 16px; }
-    .tk-recent-cleanup { font-size: .78rem; color: #cbd5e1; padding: 4px 0; border-bottom: 1px dashed #334155; }
-    .tk-recent-cleanup:last-child { border-bottom: 0; }
+    /* =====================================================================
+       Tasker — theme-aware colour system (Dark + Light)
+       Every surface, chip, timing pill, and action button is calibrated for
+       strong legibility and vivid semantic contrast in both themes.
+       ===================================================================== */
+    :root {
+        --tk-panel-bg: #151f32;
+        --tk-panel-border: #3b4c68;
+        --tk-surface: #0c1424;
+        --tk-surface-2: #1a263d;
+        --tk-surface-hover: #21304c;
+        --tk-cancelled-bg: #121b2b;
+        --tk-border: #334563;
+        --tk-border-strong: #52678a;
+        --tk-text: #f8fafc;
+        --tk-text-body: #e2e8f0;
+        --tk-text-muted: #a8b8d0;
+        --tk-accent: #fbbf24;
+        --tk-accent-hover: #fcd34d;
 
-    /* ================= two-card board ================= */
-    .tk-selall { display: inline-flex; align-items: center; gap: 6px; color: #cbd5e1;
-        font-size: .8rem; border: 1px solid #475569; background: #0f172a;
-        border-radius: 999px; padding: 4px 12px; cursor: pointer; user-select: none; }
+        --tk-pending-border: #f59e0b;
+        --tk-pending-head-bg: #291d09;
+        --tk-pending-head-border: #92400e;
+        --tk-pending-title: #fcd34d;
+        --tk-pending-badge-bg: #d97706;
+
+        --tk-done-border: #22c55e;
+        --tk-done-head-bg: #08271a;
+        --tk-done-head-border: #166534;
+        --tk-done-title: #86efac;
+        --tk-done-badge-bg: #16a34a;
+
+        --tk-detail-bg: #0b1322;
+        --tk-detail-timing-bg: #132038;
+        --tk-info-bg: #0f1b2e;
+        --tk-info-border: #3b4f6e;
+        --tk-info-text: #dbe6f5;
+        --tk-combo-bg: #0f172a;
+        --tk-combo-hover: #2563eb;
+
+        --tk-count-normal: #f1f5f9;
+        --tk-count-warn: #fbbf24;
+        --tk-count-danger: #ff7b82;
+
+        --tk-timing-early-bg: rgba(22, 163, 74, .24);
+        --tk-timing-early-border: #4ade80;
+        --tk-timing-early-fg: #86efac;
+        --tk-timing-late-bg: rgba(220, 38, 38, .28);
+        --tk-timing-late-border: #f87171;
+        --tk-timing-late-fg: #fecaca;
+        --tk-timing-neutral-bg: rgba(148, 163, 184, .18);
+        --tk-timing-neutral-border: #64748b;
+        --tk-timing-neutral-fg: #e2e8f0;
+
+        --tk-sale-mark: #4ade80;
+        --tk-sale-active-bg: #06351c;
+        --tk-sale-active-border: #22c55e;
+        --tk-sale-active-text: #f0fdf4;
+        --tk-clean-notice-bg: #0c3b20;
+        --tk-clean-notice-border: #22c55e;
+        --tk-clean-notice-text: #dcfce7;
+
+        --tk-overdue-bg-a: rgba(220, 38, 38, .14);
+        --tk-overdue-bg-b: rgba(220, 38, 38, .32);
+        --tk-moved-bg: rgba(22, 163, 74, .42);
+
+        --tk-stat-total-val: #f8fafc;
+        --tk-stat-new-val: #38bdf8;
+        --tk-stat-prog-val: #fbbf24;
+        --tk-stat-done-val: #4ade80;
+        --tk-stat-over-val: #ff7b82;
+    }
+
+    html[data-theme="light"] {
+        --tk-panel-bg: #ffffff;
+        --tk-panel-border: #cbd5e1;
+        --tk-surface: #f1f5f9;
+        --tk-surface-2: #ffffff;
+        --tk-surface-hover: #f8fafc;
+        --tk-cancelled-bg: #f1f5f9;
+        --tk-border: #cbd5e1;
+        --tk-border-strong: #94a3b8;
+        --tk-text: #0f172a;
+        --tk-text-body: #1e293b;
+        --tk-text-muted: #475569;
+        --tk-accent: #b45309;
+        --tk-accent-hover: #92400e;
+
+        --tk-pending-border: #d97706;
+        --tk-pending-head-bg: #fef3c7;
+        --tk-pending-head-border: #f59e0b;
+        --tk-pending-title: #92400e;
+        --tk-pending-badge-bg: #d97706;
+
+        --tk-done-border: #16a34a;
+        --tk-done-head-bg: #dcfce7;
+        --tk-done-head-border: #22c55e;
+        --tk-done-title: #166534;
+        --tk-done-badge-bg: #16a34a;
+
+        --tk-detail-bg: #f8fafc;
+        --tk-detail-timing-bg: #eff6ff;
+        --tk-info-bg: #f1f5f9;
+        --tk-info-border: #cbd5e1;
+        --tk-info-text: #334155;
+        --tk-combo-bg: #ffffff;
+        --tk-combo-hover: #2563eb;
+
+        --tk-count-normal: #0f172a;
+        --tk-count-warn: #b45309;
+        --tk-count-danger: #dc2626;
+
+        --tk-timing-early-bg: #dcfce7;
+        --tk-timing-early-border: #16a34a;
+        --tk-timing-early-fg: #166534;
+        --tk-timing-late-bg: #fee2e2;
+        --tk-timing-late-border: #dc2626;
+        --tk-timing-late-fg: #991b1b;
+        --tk-timing-neutral-bg: #e2e8f0;
+        --tk-timing-neutral-border: #64748b;
+        --tk-timing-neutral-fg: #334155;
+
+        --tk-sale-mark: #15803d;
+        --tk-sale-active-bg: #dcfce7;
+        --tk-sale-active-border: #16a34a;
+        --tk-sale-active-text: #14532d;
+        --tk-clean-notice-bg: #dcfce7;
+        --tk-clean-notice-border: #16a34a;
+        --tk-clean-notice-text: #14532d;
+
+        --tk-overdue-bg-a: #fef2f2;
+        --tk-overdue-bg-b: #fee2e2;
+        --tk-moved-bg: #bbf7d0;
+
+        --tk-stat-total-val: #0f172a;
+        --tk-stat-new-val: #0284c7;
+        --tk-stat-prog-val: #b45309;
+        --tk-stat-done-val: #15803d;
+        --tk-stat-over-val: #dc2626;
+    }
+
+    /* ================= Vivid Tasker buttons (both themes) ================= */
+    .tk-btn {
+        font-weight: 700 !important;
+        border-width: 1.5px !important;
+        border-style: solid !important;
+        letter-spacing: .01em;
+    }
+    .tk-btn:disabled, .tk-btn.disabled {
+        opacity: .46 !important;
+        filter: saturate(.55);
+        cursor: not-allowed !important;
+        box-shadow: none !important;
+        transform: none !important;
+    }
+
+    /* Solid vibrant primary actions */
+    .tk-btn-amber {
+        background-color: #f59e0b !important;
+        border-color: #fbbf24 !important;
+        color: #111827 !important;
+    }
+    .tk-btn-amber:hover, .tk-btn-amber:focus {
+        background-color: #fbbf24 !important;
+        border-color: #fde68a !important;
+        color: #0f172a !important;
+    }
+    html[data-theme="light"] .tk-btn-amber {
+        border-color: #d97706 !important;
+    }
+
+    .tk-btn-noted {
+        background-color: #0284c7 !important;
+        border-color: #38bdf8 !important;
+        color: #ffffff !important;
+    }
+    .tk-btn-noted:hover, .tk-btn-noted:focus {
+        background-color: #0ea5e9 !important;
+        border-color: #7dd3fc !important;
+        color: #ffffff !important;
+    }
+    html[data-theme="light"] .tk-btn-noted {
+        border-color: #0369a1 !important;
+    }
+
+    .tk-btn-loaded {
+        background-color: #f59e0b !important;
+        border-color: #fcd34d !important;
+        color: #111827 !important;
+    }
+    .tk-btn-loaded:hover, .tk-btn-loaded:focus {
+        background-color: #fbbf24 !important;
+        border-color: #fde68a !important;
+        color: #0f172a !important;
+    }
+    html[data-theme="light"] .tk-btn-loaded {
+        border-color: #d97706 !important;
+    }
+
+    .tk-btn-dispatched {
+        background-color: #4f46e5 !important;
+        border-color: #818cf8 !important;
+        color: #ffffff !important;
+    }
+    .tk-btn-dispatched:hover, .tk-btn-dispatched:focus {
+        background-color: #6366f1 !important;
+        border-color: #a5b4fc !important;
+        color: #ffffff !important;
+    }
+    html[data-theme="light"] .tk-btn-dispatched {
+        border-color: #4338ca !important;
+    }
+
+    .tk-btn-delivered,
+    .tk-btn-sale,
+    .tk-btn-reopen {
+        background-color: #16a34a !important;
+        border-color: #4ade80 !important;
+        color: #ffffff !important;
+    }
+    .tk-btn-delivered:hover, .tk-btn-delivered:focus,
+    .tk-btn-sale:hover, .tk-btn-sale:focus,
+    .tk-btn-reopen:hover, .tk-btn-reopen:focus {
+        background-color: #22c55e !important;
+        border-color: #86efac !important;
+        color: #ffffff !important;
+    }
+    html[data-theme="light"] .tk-btn-delivered,
+    html[data-theme="light"] .tk-btn-sale,
+    html[data-theme="light"] .tk-btn-reopen {
+        border-color: #15803d !important;
+    }
+    html[data-theme="light"] .tk-btn-delivered:hover,
+    html[data-theme="light"] .tk-btn-sale:hover,
+    html[data-theme="light"] .tk-btn-reopen:hover {
+        background-color: #15803d !important;
+        border-color: #166534 !important;
+    }
+
+    .tk-btn-sale-again {
+        background-color: #0d9488 !important;
+        border-color: #2dd4bf !important;
+        color: #ffffff !important;
+    }
+    .tk-btn-sale-again:hover, .tk-btn-sale-again:focus {
+        background-color: #14b8a6 !important;
+        border-color: #5eead4 !important;
+        color: #ffffff !important;
+    }
+    html[data-theme="light"] .tk-btn-sale-again {
+        border-color: #0f766e !important;
+    }
+    html[data-theme="light"] .tk-btn-sale-again:hover {
+        background-color: #0f766e !important;
+    }
+
+    .tk-btn-danger {
+        background-color: #dc2626 !important;
+        border-color: #f87171 !important;
+        color: #ffffff !important;
+    }
+    .tk-btn-danger:hover, .tk-btn-danger:focus {
+        background-color: #ef4444 !important;
+        border-color: #fca5a5 !important;
+        color: #ffffff !important;
+    }
+    html[data-theme="light"] .tk-btn-danger {
+        border-color: #b91c1c !important;
+    }
+    html[data-theme="light"] .tk-btn-danger:hover {
+        background-color: #b91c1c !important;
+    }
+
+    /* High-contrast tinted secondary actions (never faint transparent outlines) */
+    .tk-btn-reset {
+        background-color: #4a2c04 !important;
+        border-color: #fbbf24 !important;
+        color: #fde68a !important;
+    }
+    .tk-btn-reset:hover, .tk-btn-reset:focus {
+        background-color: #f59e0b !important;
+        border-color: #fcd34d !important;
+        color: #111827 !important;
+    }
+    html[data-theme="light"] .tk-btn-reset {
+        background-color: #fef3c7 !important;
+        border-color: #d97706 !important;
+        color: #92400e !important;
+    }
+    html[data-theme="light"] .tk-btn-reset:hover,
+    html[data-theme="light"] .tk-btn-reset:focus {
+        background-color: #d97706 !important;
+        border-color: #b45309 !important;
+        color: #ffffff !important;
+    }
+
+    .tk-btn-danger-soft {
+        background-color: #4c1018 !important;
+        border-color: #f87171 !important;
+        color: #fecaca !important;
+    }
+    .tk-btn-danger-soft:hover, .tk-btn-danger-soft:focus {
+        background-color: #dc2626 !important;
+        border-color: #fca5a5 !important;
+        color: #ffffff !important;
+    }
+    html[data-theme="light"] .tk-btn-danger-soft {
+        background-color: #fee2e2 !important;
+        border-color: #dc2626 !important;
+        color: #991b1b !important;
+    }
+    html[data-theme="light"] .tk-btn-danger-soft:hover,
+    html[data-theme="light"] .tk-btn-danger-soft:focus {
+        background-color: #dc2626 !important;
+        border-color: #b91c1c !important;
+        color: #ffffff !important;
+    }
+
+    .tk-btn-siren {
+        background-color: #1e3a5f !important;
+        border-color: #38bdf8 !important;
+        color: #e0f2fe !important;
+    }
+    .tk-btn-siren:hover, .tk-btn-siren:focus {
+        background-color: #0284c7 !important;
+        border-color: #7dd3fc !important;
+        color: #ffffff !important;
+    }
+    html[data-theme="light"] .tk-btn-siren {
+        background-color: #e0f2fe !important;
+        border-color: #0284c7 !important;
+        color: #0c4a6e !important;
+    }
+    html[data-theme="light"] .tk-btn-siren:hover,
+    html[data-theme="light"] .tk-btn-siren:focus {
+        background-color: #0284c7 !important;
+        border-color: #0369a1 !important;
+        color: #ffffff !important;
+    }
+
+    .tk-btn-detail,
+    .tk-btn-muted {
+        background-color: #2b3d59 !important;
+        border-color: #7c93b5 !important;
+        color: #f8fafc !important;
+    }
+    .tk-btn-detail:hover, .tk-btn-detail:focus,
+    .tk-btn-muted:hover, .tk-btn-muted:focus {
+        background-color: #3b5174 !important;
+        border-color: #cbd5e1 !important;
+        color: #ffffff !important;
+    }
+    html[data-theme="light"] .tk-btn-detail,
+    html[data-theme="light"] .tk-btn-muted {
+        background-color: #e2e8f0 !important;
+        border-color: #64748b !important;
+        color: #0f172a !important;
+    }
+    html[data-theme="light"] .tk-btn-detail:hover,
+    html[data-theme="light"] .tk-btn-detail:focus,
+    html[data-theme="light"] .tk-btn-muted:hover,
+    html[data-theme="light"] .tk-btn-muted:focus {
+        background-color: #cbd5e1 !important;
+        border-color: #475569 !important;
+        color: #0f172a !important;
+    }
+
+    .tk-btn-alarm-unlock {
+        background-color: #ffffff !important;
+        border-color: #fecaca !important;
+        color: #7f1d1d !important;
+    }
+    .tk-btn-alarm-unlock:hover, .tk-btn-alarm-unlock:focus {
+        background-color: #fef2f2 !important;
+        color: #991b1b !important;
+    }
+
+    /* ================= Panels & KPI Counter Tiles ================= */
+    .tk-panel {
+        background: var(--tk-panel-bg);
+        border: 1.5px solid var(--tk-panel-border);
+        border-radius: 14px;
+        overflow: hidden;
+        color: var(--tk-text);
+    }
+    .tk-stat {
+        background: var(--tk-surface-2);
+        border: 1.5px solid var(--tk-border);
+        border-top: 3px solid var(--tk-border-strong);
+        border-radius: 11px;
+        padding: 12px 16px;
+        transition: border-color .18s ease, box-shadow .18s ease;
+    }
+    .tk-stat-label {
+        color: var(--tk-text-muted);
+        font-size: .72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .05em;
+    }
+    .tk-stat-value {
+        color: var(--tk-stat-total-val);
+        font-size: clamp(1.1rem, 2vw, 1.55rem);
+        font-weight: 800;
+        line-height: 1.25;
+        margin-top: 2px;
+    }
+    .tk-stat-total { border-top-color: #3b82f6; }
+    .tk-stat-new { border-top-color: #0ea5e9; }
+    .tk-stat-new .tk-stat-value { color: var(--tk-stat-new-val); }
+    .tk-stat-progress { border-top-color: #f59e0b; }
+    .tk-stat-progress .tk-stat-value { color: var(--tk-stat-prog-val); }
+    .tk-stat-delivered { border-top-color: #22c55e; }
+    .tk-stat-delivered .tk-stat-value { color: var(--tk-stat-done-val); }
+    .tk-stat-danger {
+        border-color: rgba(239, 68, 68, .55);
+        border-top: 3px solid #ef4444;
+    }
+    .tk-stat-danger .tk-stat-value { color: var(--tk-stat-over-val); }
+    .tk-stat-danger.tk-stat-danger-active {
+        border-color: #ef4444;
+        box-shadow: 0 0 16px rgba(239, 68, 68, .48);
+    }
+
+    /* ================= Status Chips ================= */
+    .tk-chip {
+        display: inline-block;
+        padding: 3px 11px;
+        border-radius: 999px;
+        font-size: .73rem;
+        font-weight: 700;
+        letter-spacing: .02em;
+        white-space: nowrap;
+    }
+    .tk-chip-NEW { background: #334155; color: #f8fafc; border: 1px solid #64748b; }
+    html[data-theme="light"] .tk-chip-NEW { background: #475569; color: #ffffff; border-color: #334155; }
+    .tk-chip-NOTED { background: #0284c7; color: #ffffff; }
+    .tk-chip-LOADED { background: #d97706; color: #ffffff; }
+    .tk-chip-DISPATCHED { background: #6d28d9; color: #ffffff; }
+    .tk-chip-DELIVERED { background: #16a34a; color: #ffffff; }
+    .tk-chip-CANCELLED { background: #64748b; color: #ffffff; }
+    .tk-chip-OVERDUE { background: #dc2626; color: #ffffff; animation: tk-chip-flash 1.4s ease-in-out infinite; }
+
+    @keyframes tk-pulse {
+        0%, 100% { background-color: var(--tk-overdue-bg-a); }
+        50% { background-color: var(--tk-overdue-bg-b); }
+    }
+    @keyframes tk-chip-flash {
+        0%, 100% { background-color: #dc2626; }
+        50% { background-color: #ef4444; box-shadow: 0 0 10px rgba(239, 68, 68, .7); }
+    }
+
+    /* ================= Live Countdowns & Stopped Timing Pills ================= */
+    .tk-count {
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        color: var(--tk-count-normal);
+    }
+    .tk-count-warn { color: var(--tk-count-warn); font-weight: 800; }
+    .tk-count-danger { color: var(--tk-count-danger); font-weight: 800; }
+
+    .tk-dl-item { color: var(--tk-text-muted); }
+    .tk-timing-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 10px;
+        border-radius: 999px;
+        font-size: .74rem;
+        font-weight: 700;
+        border: 1.5px solid transparent;
+        line-height: 1.35;
+        font-variant-numeric: tabular-nums;
+    }
+    .tk-timing-early {
+        background: var(--tk-timing-early-bg);
+        border-color: var(--tk-timing-early-border);
+        color: var(--tk-timing-early-fg);
+    }
+    .tk-timing-late {
+        background: var(--tk-timing-late-bg);
+        border-color: var(--tk-timing-late-border);
+        color: var(--tk-timing-late-fg);
+    }
+    .tk-timing-neutral {
+        background: var(--tk-timing-neutral-bg);
+        border-color: var(--tk-timing-neutral-border);
+        color: var(--tk-timing-neutral-fg);
+    }
+
+    .tk-note-timing {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        font-size: .74rem;
+        font-weight: 600;
+        padding: 1px 8px;
+        border-radius: 999px;
+        border: 1px solid transparent;
+    }
+    .tk-note-early {
+        background: var(--tk-timing-early-bg);
+        border-color: var(--tk-timing-early-border);
+        color: var(--tk-timing-early-fg);
+    }
+    .tk-note-late {
+        background: var(--tk-timing-late-bg);
+        border-color: var(--tk-timing-late-border);
+        color: var(--tk-timing-late-fg);
+    }
+    .tk-note-neutral {
+        background: var(--tk-timing-neutral-bg);
+        border-color: var(--tk-timing-neutral-border);
+        color: var(--tk-timing-neutral-fg);
+    }
+    .tk-timing-stopped {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        color: var(--tk-text-muted);
+        font-style: italic;
+    }
+
+    /* ================= Filter Bar & Selection Chrome ================= */
+    .tk-filter-btn {
+        border: 1.5px solid var(--tk-border-strong);
+        background: var(--tk-surface-2);
+        color: var(--tk-text-body);
+        border-radius: 999px;
+        padding: 5px 15px;
+        font-size: .8rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+    }
+    .tk-filter-btn:hover {
+        border-color: var(--tk-accent);
+        color: var(--tk-text);
+        background: var(--tk-surface-hover);
+    }
+    .tk-filter-btn.active {
+        background: #f59e0b;
+        border-color: #f59e0b;
+        color: #111827;
+        font-weight: 800;
+    }
+    .tk-filter-btn[data-filter="active"].active {
+        background: #0284c7;
+        border-color: #0284c7;
+        color: #ffffff;
+    }
+    .tk-filter-btn[data-filter="overdue"].active {
+        background: #dc2626;
+        border-color: #dc2626;
+        color: #ffffff;
+    }
+    .tk-filter-btn[data-filter="done"].active {
+        background: #16a34a;
+        border-color: #16a34a;
+        color: #ffffff;
+    }
+    .tk-filter-btn[data-filter="cancelled"].active {
+        background: #475569;
+        border-color: #475569;
+        color: #ffffff;
+    }
+
+    .tk-selall {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--tk-text-body);
+        font-size: .8rem;
+        font-weight: 600;
+        border: 1.5px solid var(--tk-border-strong);
+        background: var(--tk-surface-2);
+        border-radius: 999px;
+        padding: 4px 13px;
+        cursor: pointer;
+        user-select: none;
+    }
+    .tk-selall:hover { border-color: var(--tk-accent); }
     .tk-selall input { cursor: pointer; }
 
-    .tk-card { background: #0f172a; border: 2px solid #475569; border-radius: 14px; overflow: hidden;
-        display: flex; flex-direction: column; height: 100%; }
-    .tk-card-pending { border-color: #b45309; box-shadow: 0 0 0 1px rgba(248,185,30,.12) inset; }
-    .tk-card-completed { border-color: #15803d; box-shadow: 0 0 0 1px rgba(34,197,94,.12) inset; }
-    .tk-card-has-alarm.tk-card-pending { border-color: #dc3545; animation: tk-card-alarm 1.6s ease-in-out infinite; }
-    @keyframes tk-card-alarm {
-        0%, 100% { box-shadow: 0 0 0 rgba(220,53,69,.15); }
-        50% { box-shadow: 0 0 26px rgba(220,53,69,.65); }
+    /* ================= Alarm & Notices ================= */
+    .tk-alarm-bar {
+        background: #7f1d1d;
+        border: 2px solid #ef4444;
+        color: #ffffff;
+        border-radius: 12px;
+        padding: 12px 18px;
+        display: none;
+        align-items: center;
+        gap: 12px;
+        animation: tk-alarm-flash .8s ease-in-out infinite;
     }
-    .tk-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
-        padding: 12px 16px; border-bottom: 1px solid #334155; background: #1e293b; }
-    .tk-card-pending .tk-card-head { border-bottom-color: #78350f; }
-    .tk-card-completed .tk-card-head { border-bottom-color: #14532d; }
-    .tk-card-title { font-weight: 800; letter-spacing: .02em; text-transform: uppercase;
-        font-size: .84rem; color: #fff; }
-    .tk-card-pending .tk-card-title { color: #fcd34d; }
-    .tk-card-completed .tk-card-title { color: #86efac; }
-    .tk-card-sub { font-size: .74rem; color: #94a3b8; margin-top: 2px; }
-    .tk-card-count { min-width: 42px; text-align: center; border-radius: 999px; font-weight: 800;
-        font-size: 1rem; padding: 3px 12px; background: #334155; color: #fff; font-variant-numeric: tabular-nums; }
-    .tk-card-pending .tk-card-count { background: #b45309; }
-    .tk-card-completed .tk-card-count { background: #15803d; }
-    .tk-card-body { padding: 10px; overflow-y: auto; max-height: calc(100vh - 300px); flex: 1 1 auto; }
-    .tk-card-empty { color: #94a3b8; text-align: center; padding: 28px 10px; font-size: .86rem; }
+    @keyframes tk-alarm-flash {
+        0%, 100% { background: #7f1d1d; box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+        50% { background: #dc2626; box-shadow: 0 0 28px rgba(220, 38, 38, .85); }
+    }
+    .tk-clean-notice {
+        background: var(--tk-clean-notice-bg);
+        border: 1.5px solid var(--tk-clean-notice-border);
+        color: var(--tk-clean-notice-text);
+        border-radius: 10px;
+        padding: 10px 16px;
+        font-weight: 600;
+    }
+    .tk-info-banner {
+        background: var(--tk-info-bg);
+        border: 1px solid var(--tk-info-border);
+        color: var(--tk-info-text);
+        border-radius: 10px;
+        padding: 10px 14px;
+    }
+
+    /* ================= Two-card Board ================= */
+    .tk-card {
+        background: var(--tk-surface);
+        border: 2px solid var(--tk-border-strong);
+        border-radius: 14px;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+    }
+    .tk-card-pending {
+        border-color: var(--tk-pending-border);
+        box-shadow: 0 0 0 1px rgba(245, 158, 11, .14) inset;
+    }
+    .tk-card-completed {
+        border-color: var(--tk-done-border);
+        box-shadow: 0 0 0 1px rgba(34, 197, 94, .14) inset;
+    }
+    .tk-card-has-alarm.tk-card-pending {
+        border-color: #ef4444;
+        animation: tk-card-alarm 1.6s ease-in-out infinite;
+    }
+    @keyframes tk-card-alarm {
+        0%, 100% { box-shadow: 0 0 0 rgba(239, 68, 68, .15); }
+        50% { box-shadow: 0 0 26px rgba(239, 68, 68, .65); }
+    }
+    .tk-card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 16px;
+        border-bottom: 1.5px solid var(--tk-border);
+        background: var(--tk-surface-2);
+    }
+    .tk-card-pending .tk-card-head {
+        background: var(--tk-pending-head-bg);
+        border-bottom-color: var(--tk-pending-head-border);
+    }
+    .tk-card-completed .tk-card-head {
+        background: var(--tk-done-head-bg);
+        border-bottom-color: var(--tk-done-head-border);
+    }
+    .tk-card-title {
+        font-weight: 800;
+        letter-spacing: .03em;
+        text-transform: uppercase;
+        font-size: .86rem;
+        color: var(--tk-text);
+    }
+    .tk-card-pending .tk-card-title { color: var(--tk-pending-title); }
+    .tk-card-completed .tk-card-title { color: var(--tk-done-title); }
+    .tk-card-sub {
+        font-size: .76rem;
+        color: var(--tk-text-muted);
+        margin-top: 2px;
+        font-weight: 500;
+    }
+    .tk-card-count {
+        min-width: 42px;
+        text-align: center;
+        border-radius: 999px;
+        font-weight: 800;
+        font-size: 1rem;
+        padding: 3px 12px;
+        background: #475569;
+        color: #ffffff;
+        font-variant-numeric: tabular-nums;
+    }
+    .tk-card-pending .tk-card-count { background: var(--tk-pending-badge-bg); color: #ffffff; }
+    .tk-card-completed .tk-card-count { background: var(--tk-done-badge-bg); color: #ffffff; }
+    .tk-card-body {
+        padding: 10px;
+        overflow-y: auto;
+        max-height: calc(100vh - 300px);
+        flex: 1 1 auto;
+    }
+    .tk-card-empty {
+        color: var(--tk-text-muted);
+        text-align: center;
+        padding: 28px 10px;
+        font-size: .86rem;
+    }
     @media (max-width: 991.98px) {
         .tk-card-body { max-height: none; overflow-y: visible; }
     }
 
-    .tk-entry { background: #1e293b; border: 1px solid #334155; border-radius: 12px;
-        padding: 10px 12px; margin-bottom: 10px; }
+    /* ================= Task Entries ================= */
+    .tk-entry {
+        background: var(--tk-surface-2);
+        border: 1.5px solid var(--tk-border);
+        border-radius: 12px;
+        padding: 11px 13px;
+        margin-bottom: 10px;
+        color: var(--tk-text-body);
+        transition: border-color .15s ease, background-color .15s ease;
+    }
     .tk-entry:last-child { margin-bottom: 0; }
+    .tk-entry:hover { border-color: var(--tk-border-strong); }
+    .tk-entry-done-ontime { border-left: 4px solid #22c55e; }
+    .tk-entry-done-late { border-left: 4px solid #ef4444; }
     .tk-entry-top { display: flex; align-items: flex-start; gap: 8px; }
     .tk-entry-main { flex: 1 1 auto; min-width: 0; }
-    .tk-entry-no { font-weight: 800; color: #f8b71e; cursor: pointer; text-decoration: none; }
-    .tk-entry-no:hover { text-decoration: underline; }
-    .tk-entry-client { font-weight: 600; color: #e2e8f0; }
-    .tk-entry-code { color: #94a3b8; font-size: .74rem; }
-    .tk-entry-items { font-size: .8rem; color: #cbd5e1; margin-top: 3px; }
-    .tk-entry-actions { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; flex-shrink: 0; }
-    .tk-entry-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
-        margin-top: 8px; padding-top: 7px; border-top: 1px dashed #334155;
-        font-size: .74rem; color: #94a3b8; }
-    .tk-entry-foot .tk-count { font-size: .76rem; }
-    .tk-entry-sale { color: #86efac; }
+    .tk-entry-no {
+        font-weight: 800;
+        color: var(--tk-accent);
+        cursor: pointer;
+        text-decoration: none;
+    }
+    .tk-entry-no:hover { color: var(--tk-accent-hover); text-decoration: underline; }
+    .tk-entry-client { font-weight: 700; color: var(--tk-text); }
+    .tk-entry-code { color: var(--tk-text-muted); font-size: .75rem; font-weight: 600; }
+    .tk-entry-items { font-size: .81rem; color: var(--tk-text-body); margin-top: 4px; }
+    .tk-entry-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        justify-content: flex-end;
+        flex-shrink: 0;
+    }
+    .tk-entry-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 7px 14px;
+        margin-top: 9px;
+        padding-top: 8px;
+        border-top: 1px dashed var(--tk-border);
+        font-size: .76rem;
+        color: var(--tk-text-muted);
+    }
+    .tk-entry-foot .tk-count { font-size: .78rem; }
+    .tk-entry-sale { color: var(--tk-sale-mark); font-weight: 700; }
 
-    .tk-entry-overdue { border-color: #dc3545; background: rgba(220, 53, 69, .14);
-        animation: tk-pulse 1.6s ease-in-out infinite; }
-    .tk-entry-cancelled { opacity: .55; filter: grayscale(1); }
+    .tk-entry-overdue {
+        border-color: #ef4444;
+        border-left: 4px solid #ef4444;
+        background: var(--tk-overdue-bg-a);
+        animation: tk-pulse 1.6s ease-in-out infinite;
+    }
+    /* Cancelled: greyed-out task details, but action buttons remain crisp & colorful */
+    .tk-entry-cancelled {
+        background: var(--tk-cancelled-bg);
+        border-color: var(--tk-border);
+        border-style: dashed;
+    }
+    .tk-entry-cancelled .tk-entry-main,
+    .tk-entry-cancelled .tk-entry-foot {
+        opacity: .62;
+        filter: grayscale(.85);
+    }
+    .tk-entry-cancelled .tk-entry-no,
+    .tk-entry-cancelled .tk-entry-client {
+        text-decoration: line-through;
+    }
+
     .tk-entry-moved { animation: tk-moved 1.3s ease-out 2; }
     @keyframes tk-moved {
-        0% { box-shadow: 0 0 0 rgba(34,197,94,0); background: #1e293b; }
-        35% { box-shadow: 0 0 22px rgba(34,197,94,.85); background: rgba(21,128,61,.45); }
-        100% { box-shadow: 0 0 0 rgba(34,197,94,0); background: #1e293b; }
+        0% { box-shadow: 0 0 0 rgba(34, 197, 94, 0); background: var(--tk-surface-2); }
+        35% { box-shadow: 0 0 22px rgba(34, 197, 94, .85); background: var(--tk-moved-bg); }
+        100% { box-shadow: 0 0 0 rgba(34, 197, 94, 0); background: var(--tk-surface-2); }
     }
-    .tk-detail-box { margin-top: 10px; }
+
+    /* ================= Detail Expansion & Timeline ================= */
+    .tk-detail-box {
+        background: var(--tk-detail-bg);
+        border: 1px solid var(--tk-border);
+        border-radius: 10px;
+        padding: 14px;
+        margin-top: 10px;
+        color: var(--tk-text-body);
+    }
+    .tk-detail-timing {
+        background: var(--tk-detail-timing-bg);
+        border: 1px solid var(--tk-border);
+        border-radius: 8px;
+        padding: 8px 12px;
+        margin-bottom: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 18px;
+        font-size: .78rem;
+        align-items: center;
+    }
+    .tk-timeline {
+        border-left: 2px solid var(--tk-border-strong);
+        margin-left: 8px;
+        padding-left: 16px;
+    }
+    .tk-timeline-item {
+        position: relative;
+        margin-bottom: 10px;
+        font-size: .82rem;
+        color: var(--tk-text-body);
+    }
+    .tk-timeline-item::before {
+        content: '';
+        position: absolute;
+        left: -21px;
+        top: 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #f59e0b;
+    }
+    .tk-item-qty { white-space: nowrap; }
+    .tk-link { color: var(--tk-accent); text-decoration: none; cursor: pointer; font-weight: 600; }
+    .tk-link:hover { color: var(--tk-accent-hover); text-decoration: underline; }
+
+    /* ================= Modals, Combobox & Quick Chips ================= */
+    .tk-combo-wrap { position: relative; }
+    .tk-combo-list {
+        position: absolute;
+        z-index: 1080;
+        left: 0;
+        right: 0;
+        top: 100%;
+        max-height: 220px;
+        overflow-y: auto;
+        background: var(--tk-combo-bg);
+        border: 1.5px solid var(--tk-border-strong);
+        border-radius: 8px;
+        margin-top: 4px;
+        display: none;
+        box-shadow: 0 10px 24px rgba(0, 0, 0, .28);
+    }
+    .tk-combo-item {
+        padding: 8px 12px;
+        cursor: pointer;
+        font-size: .86rem;
+        color: var(--tk-text-body);
+    }
+    .tk-combo-item:hover, .tk-combo-item.tk-active {
+        background: var(--tk-combo-hover);
+        color: #ffffff;
+    }
+    .tk-combo-item .tk-combo-code {
+        color: var(--tk-text-muted);
+        font-size: .74rem;
+        margin-left: 8px;
+    }
+    .tk-combo-item:hover .tk-combo-code,
+    .tk-combo-item.tk-active .tk-combo-code { color: #dbeafe; }
+
+    .tk-quick-chip {
+        border: 1.5px solid var(--tk-border-strong);
+        background: var(--tk-surface-2);
+        color: var(--tk-text-body);
+        border-radius: 999px;
+        padding: 3px 11px;
+        font-size: .74rem;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color .14s ease, color .14s ease, border-color .14s ease;
+    }
+    .tk-quick-chip:hover {
+        background: #f59e0b;
+        color: #111827;
+        border-color: #f59e0b;
+    }
+
+    .tk-clean-box {
+        background: var(--tk-surface);
+        border: 1.5px solid var(--tk-border);
+        border-radius: 10px;
+        padding: 14px;
+        margin-bottom: 12px;
+        color: var(--tk-text-body);
+    }
+    .tk-clean-box h6 {
+        color: var(--tk-accent);
+        font-size: .86rem;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: .04em;
+    }
+    .tk-recent-cleanup {
+        font-size: .78rem;
+        color: var(--tk-text-body);
+        padding: 5px 0;
+        border-bottom: 1px dashed var(--tk-border);
+    }
+    .tk-recent-cleanup:last-child { border-bottom: 0; }
 
     /* ---- Open in Sale modal ---- */
-    .tk-sale-type { display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
-        background: #0f172a; border: 1px solid #334155; border-radius: 10px;
-        padding: 9px 12px; margin-bottom: 8px; }
-    .tk-sale-type:hover { border-color: #64748b; }
+    .tk-sale-type {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        cursor: pointer;
+        background: var(--tk-surface);
+        border: 1.5px solid var(--tk-border);
+        border-radius: 10px;
+        padding: 10px 13px;
+        margin-bottom: 8px;
+        transition: border-color .15s ease, background-color .15s ease;
+    }
+    .tk-sale-type:hover { border-color: var(--tk-border-strong); }
     .tk-sale-type input { margin-top: 4px; }
     .tk-sale-type-body { display: flex; flex-direction: column; }
-    .tk-sale-type-label { font-weight: 700; color: #e2e8f0; font-size: .88rem; }
-    .tk-sale-type-hint { color: #94a3b8; font-size: .76rem; }
-    .tk-sale-type-active { border-color: #22c55e; box-shadow: 0 0 0 1px rgba(34,197,94,.35) inset; background: #052e16; }
+    .tk-sale-type-label { font-weight: 700; color: var(--tk-text); font-size: .88rem; }
+    .tk-sale-type-hint { color: var(--tk-text-muted); font-size: .76rem; }
+    .tk-sale-type-active {
+        border-color: var(--tk-sale-active-border);
+        box-shadow: 0 0 0 1px rgba(34, 197, 94, .35) inset;
+        background: var(--tk-sale-active-bg);
+    }
+    .tk-sale-type-active .tk-sale-type-label { color: var(--tk-sale-active-text); }
+    .tk-sale-prev {
+        background: var(--tk-timing-early-bg);
+        border: 1px solid var(--tk-timing-early-border);
+        color: var(--tk-timing-early-fg);
+        border-radius: 8px;
+        padding: 7px 11px;
+    }
+    .tk-danger-banner {
+        background: #450a0a;
+        border: 1.5px solid #ef4444;
+        color: #fecaca;
+        border-radius: 10px;
+        padding: 10px 14px;
+    }
+    html[data-theme="light"] .tk-danger-banner {
+        background: #fef2f2;
+        border-color: #dc2626;
+        color: #991b1b;
+    }
+
+    /* Dark-mode semantic text contrast hardening inside Tasker */
+    html[data-theme="dark"] .tk-scope .text-danger,
+    html[data-theme="dark"] .tk-modal .text-danger { color: #ff7b82 !important; }
+    html[data-theme="dark"] .tk-scope .text-success,
+    html[data-theme="dark"] .tk-modal .text-success { color: #4ade80 !important; }
 </style>
 
+<div class="tk-scope">
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
     <div>
         <h3 class="mb-1 fw-bold"><i class="bi bi-card-checklist me-2"></i>Tasker</h3>
@@ -147,14 +962,14 @@
         </div>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <button id="tkCleanBtn" class="btn btn-outline-danger fw-bold" style="display:none;">
+        <button id="tkCleanBtn" class="btn tk-btn tk-btn-danger" style="display:none;">
             <i class="bi bi-trash3 me-1"></i> Clean up
         </button>
-        <button id="tkTestSirenBtn" class="btn btn-outline-light fw-bold" style="display:none;"
+        <button id="tkTestSirenBtn" class="btn tk-btn tk-btn-siren" style="display:none;"
                 title="Unlock and test the alarm siren">
             <i class="bi bi-volume-up-fill me-1"></i> Test siren
         </button>
-        <button id="tkNewTaskBtn" class="btn btn-warning fw-bold" style="display:none;">
+        <button id="tkNewTaskBtn" class="btn tk-btn tk-btn-amber" style="display:none;">
             <i class="bi bi-plus-lg me-1"></i> New Task
         </button>
     </div>
@@ -169,17 +984,17 @@
         <div style="font-size:.78rem;">The alarm sounds until an admin opens the task and resets the time manually.</div>
     </div>
     <span class="tk-chip tk-chip-OVERDUE">ALARM ON</span>
-    <button type="button" class="btn btn-sm btn-light fw-bold" id="tkSoundBtn" style="display:none;">
+    <button type="button" class="btn btn-sm tk-btn tk-btn-alarm-unlock" id="tkSoundBtn" style="display:none;">
         <i class="bi bi-volume-mute-fill me-1"></i> Enable siren
     </button>
 </div>
 
 <div class="row g-2 mb-3" id="tkCounters">
-    <div class="col-6 col-md-4 col-xl"><div class="tk-stat"><div class="tk-stat-label">Total</div><div class="tk-stat-value tk-count" id="tkcTotal">0</div></div></div>
-    <div class="col-6 col-md-4 col-xl"><div class="tk-stat"><div class="tk-stat-label">Awaiting note</div><div class="tk-stat-value tk-count" id="tkcNew">0</div></div></div>
-    <div class="col-6 col-md-4 col-xl"><div class="tk-stat"><div class="tk-stat-label">In progress</div><div class="tk-stat-value tk-count" id="tkcProgress">0</div></div></div>
-    <div class="col-6 col-md-4 col-xl"><div class="tk-stat"><div class="tk-stat-label">Delivered</div><div class="tk-stat-value tk-count" id="tkcDelivered">0</div></div></div>
-    <div class="col-6 col-md-4 col-xl"><div class="tk-stat tk-stat-danger"><div class="tk-stat-label">Overdue (alarm)</div><div class="tk-stat-value tk-count" id="tkcOverdue">0</div></div></div>
+    <div class="col-6 col-md-4 col-xl"><div class="tk-stat tk-stat-total"><div class="tk-stat-label">Total</div><div class="tk-stat-value tk-count" id="tkcTotal">0</div></div></div>
+    <div class="col-6 col-md-4 col-xl"><div class="tk-stat tk-stat-new"><div class="tk-stat-label">Awaiting note</div><div class="tk-stat-value tk-count" id="tkcNew">0</div></div></div>
+    <div class="col-6 col-md-4 col-xl"><div class="tk-stat tk-stat-progress"><div class="tk-stat-label">In progress</div><div class="tk-stat-value tk-count" id="tkcProgress">0</div></div></div>
+    <div class="col-6 col-md-4 col-xl"><div class="tk-stat tk-stat-delivered"><div class="tk-stat-label">Delivered</div><div class="tk-stat-value tk-count" id="tkcDelivered">0</div></div></div>
+    <div class="col-6 col-md-4 col-xl"><div class="tk-stat tk-stat-danger" id="tkcOverdueCard"><div class="tk-stat-label">Overdue (alarm)</div><div class="tk-stat-value tk-count" id="tkcOverdue">0</div></div></div>
 </div>
 
 <div class="tk-panel p-3 p-md-4">
@@ -193,7 +1008,7 @@
         <label class="tk-selall" title="Select every task on this board">
             <input type="checkbox" id="tkSelectAll"> Select all
         </label>
-        <button id="tkCleanSelectedBtn" class="btn btn-sm btn-danger" style="display:none;">
+        <button id="tkCleanSelectedBtn" class="btn btn-sm tk-btn tk-btn-danger" style="display:none;">
             <i class="bi bi-trash3 me-1"></i> Delete selected (<span id="tkSelCount">0</span>)
         </button>
         {% endif %}
@@ -234,9 +1049,10 @@
         </div>
     </div>
 </div>
+</div>
 
 <!-- ===================== New Task modal ===================== -->
-<div class="modal fade" id="tkNewModal" tabindex="-1">
+<div class="modal fade tk-modal" id="tkNewModal" tabindex="-1">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
@@ -245,7 +1061,7 @@
             </div>
             <div class="modal-body">
                 <div class="mb-3">
-                    <label class="form-label">Client <span class="text-danger">*</span></label>
+                    <label class="form-label fw-semibold">Client <span class="text-danger">*</span></label>
                     <div class="tk-combo-wrap">
                         <input id="tkClientInput" class="form-control" autocomplete="off"
                                placeholder="Type client name or code…">
@@ -254,17 +1070,17 @@
                     <div class="text-secondary mt-1" style="font-size:.76rem;" id="tkClientHint">Start typing to search…</div>
                 </div>
 
-                <label class="form-label">Items <span class="text-danger">*</span>
-                    <span class="text-secondary" style="font-size:.76rem;">(material / brand, qty, warranty — wty)</span>
+                <label class="form-label fw-semibold">Items <span class="text-danger">*</span>
+                    <span class="text-secondary fw-normal" style="font-size:.76rem;">(material / brand, qty, warranty — wty)</span>
                 </label>
                 <div id="tkItemRows"></div>
-                <button type="button" class="btn btn-sm btn-outline-warning mt-1" id="tkAddItem">
+                <button type="button" class="btn btn-sm tk-btn tk-btn-reset mt-1" id="tkAddItem">
                     <i class="bi bi-plus-lg"></i> Add item
                 </button>
 
                 <div class="row g-3 mt-1">
                     <div class="col-md-6">
-                        <label class="form-label">Note deadline (first look) <span class="text-danger">*</span></label>
+                        <label class="form-label fw-semibold">Note deadline (first look) <span class="text-danger">*</span></label>
                         <input type="datetime-local" id="tkNoteDeadline" class="form-control">
                         <div class="d-flex flex-wrap gap-1 mt-2">
                             <span class="tk-quick-chip" data-kind="note" data-min="15">+15m</span>
@@ -274,7 +1090,7 @@
                         </div>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label">Delivery deadline (time allowed) <span class="text-danger">*</span></label>
+                        <label class="form-label fw-semibold">Delivery deadline (time allowed) <span class="text-danger">*</span></label>
                         <input type="datetime-local" id="tkDeliveryDeadline" class="form-control">
                         <div class="d-flex flex-wrap gap-1 mt-2">
                             <span class="tk-quick-chip" data-kind="delivery" data-min="120">+2h</span>
@@ -286,21 +1102,21 @@
                 </div>
 
                 <div class="mt-3">
-                    <label class="form-label">Task note (optional)</label>
+                    <label class="form-label fw-semibold">Task note (optional)</label>
                     <input id="tkTaskNote" class="form-control" maxlength="500" placeholder="Anything the floor should know…">
                 </div>
-                <div class="text-danger mt-2" id="tkCreateError" style="display:none;"></div>
+                <div class="text-danger fw-semibold mt-2" id="tkCreateError" style="display:none;"></div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-warning fw-bold" id="tkCreateSave">Create task</button>
+                <button type="button" class="btn tk-btn tk-btn-muted" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn tk-btn tk-btn-amber" id="tkCreateSave">Create task</button>
             </div>
         </div>
     </div>
 </div>
 
 <!-- ===================== Reset time modal ===================== -->
-<div class="modal fade" id="tkResetModal" tabindex="-1">
+<div class="modal fade tk-modal" id="tkResetModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
@@ -313,7 +1129,7 @@
                     missed deadline is moved into the future.
                 </div>
                 <div class="mb-3">
-                    <label class="form-label">New note deadline</label>
+                    <label class="form-label fw-semibold">New note deadline</label>
                     <input type="datetime-local" id="tkResetNote" class="form-control">
                     <div class="form-check mt-1">
                         <input class="form-check-input" type="checkbox" id="tkResetNoteClear">
@@ -323,7 +1139,7 @@
                     </div>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label">New delivery deadline</label>
+                    <label class="form-label fw-semibold">New delivery deadline</label>
                     <input type="datetime-local" id="tkResetDelivery" class="form-control">
                     <div class="form-check mt-1">
                         <input class="form-check-input" type="checkbox" id="tkResetDeliveryClear">
@@ -333,21 +1149,21 @@
                     </div>
                 </div>
                 <div class="mb-2">
-                    <label class="form-label">Reason (optional)</label>
+                    <label class="form-label fw-semibold">Reason (optional)</label>
                     <input id="tkResetReason" class="form-control" maxlength="200">
                 </div>
-                <div class="text-danger" id="tkResetError" style="display:none;"></div>
+                <div class="text-danger fw-semibold" id="tkResetError" style="display:none;"></div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-warning fw-bold" id="tkResetSave">Save new time</button>
+                <button type="button" class="btn tk-btn tk-btn-muted" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn tk-btn tk-btn-amber" id="tkResetSave">Save new time</button>
             </div>
         </div>
     </div>
 </div>
 
 <!-- ===================== Clean up modal (admin) ===================== -->
-<div class="modal fade" id="tkCleanModal" tabindex="-1">
+<div class="modal fade tk-modal" id="tkCleanModal" tabindex="-1">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
@@ -355,7 +1171,7 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                <div class="alert alert-secondary mb-3" style="font-size:.82rem; background:#0f172a; border-color:#334155; color:#cbd5e1;">
+                <div class="tk-info-banner mb-3" style="font-size:.82rem;">
                     <i class="bi bi-shield-lock me-1"></i> <strong>Admin only.</strong>
                     Deleting is permanent — the task, its items, timeline and reset history are
                     removed. A snapshot is kept in the cleanup log below.
@@ -370,7 +1186,7 @@
                         <span class="tk-chip tk-chip-NEW"><span id="tkCleanSelCount">0</span> selected</span>
                         <input id="tkSelectedReason" class="form-control form-control-sm" style="max-width:260px;"
                                placeholder="Reason (optional)" maxlength="300">
-                        <button type="button" class="btn btn-sm btn-danger" id="tkDeleteSelectedBtn" disabled>
+                        <button type="button" class="btn btn-sm tk-btn tk-btn-danger" id="tkDeleteSelectedBtn" disabled>
                             <i class="bi bi-trash3 me-1"></i> Delete selected
                         </button>
                     </div>
@@ -401,7 +1217,7 @@
                         </div>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
-                        <button type="button" class="btn btn-sm btn-warning" id="tkSaveSettings">
+                        <button type="button" class="btn btn-sm tk-btn tk-btn-amber" id="tkSaveSettings">
                             <i class="bi bi-check-lg me-1"></i> Save auto-clean
                         </button>
                         <span id="tkSettingsMsg" class="text-secondary" style="font-size:.78rem;"></span>
@@ -433,12 +1249,12 @@
                         </div>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
-                        <button type="button" class="btn btn-sm btn-outline-warning" id="tkCleanPreviewBtn">
+                        <button type="button" class="btn btn-sm tk-btn tk-btn-reset" id="tkCleanPreviewBtn">
                             <i class="bi bi-search me-1"></i> Preview
                         </button>
                         <input id="tkCleanConfirm" class="form-control form-control-sm" style="max-width:200px;"
                                placeholder="Type DELETE to enable" autocomplete="off">
-                        <button type="button" class="btn btn-sm btn-danger" id="tkCleanRunBtn" disabled>
+                        <button type="button" class="btn btn-sm tk-btn tk-btn-danger" id="tkCleanRunBtn" disabled>
                             <i class="bi bi-trash3 me-1"></i> Delete matched
                         </button>
                     </div>
@@ -454,39 +1270,39 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                <button type="button" class="btn tk-btn tk-btn-muted" data-bs-dismiss="modal">Close</button>
             </div>
         </div>
     </div>
 </div>
 
 <!-- ===================== Delete task modal (admin) ===================== -->
-<div class="modal fade" id="tkDeleteModal" tabindex="-1">
+<div class="modal fade tk-modal" id="tkDeleteModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title text-danger"><i class="bi bi-exclamation-triangle me-2"></i>Delete task — <span id="tkDeleteTaskNo"></span></h5>
+                <h5 class="modal-title text-danger fw-bold"><i class="bi bi-exclamation-triangle me-2"></i>Delete task — <span id="tkDeleteTaskNo"></span></h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                <div class="alert alert-danger" style="font-size:.82rem;">
+                <div class="tk-danger-banner mb-3" style="font-size:.82rem;">
                     This permanently deletes the task, its items, timeline and reset history.
                     It cannot be undone.
                 </div>
                 <div id="tkDeleteSummary" class="mb-3" style="font-size:.84rem;"></div>
                 <div class="mb-2">
-                    <label class="form-label" style="font-size:.8rem;">Reason (optional)</label>
+                    <label class="form-label fw-semibold" style="font-size:.8rem;">Reason (optional)</label>
                     <input id="tkDeleteReason" class="form-control form-control-sm" maxlength="300">
                 </div>
                 <div class="mb-2">
-                    <label class="form-label" style="font-size:.8rem;">Type <strong>DELETE</strong> to confirm</label>
+                    <label class="form-label fw-semibold" style="font-size:.8rem;">Type <strong>DELETE</strong> to confirm</label>
                     <input id="tkDeleteConfirm" class="form-control form-control-sm" autocomplete="off" placeholder="DELETE">
                 </div>
-                <div class="text-danger" id="tkDeleteError" style="display:none;font-size:.8rem;"></div>
+                <div class="text-danger fw-semibold" id="tkDeleteError" style="display:none;font-size:.8rem;"></div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-danger fw-bold" id="tkDeleteSave" disabled>
+                <button type="button" class="btn tk-btn tk-btn-muted" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn tk-btn tk-btn-danger" id="tkDeleteSave" disabled>
                     <i class="bi bi-trash3 me-1"></i> Delete forever
                 </button>
             </div>
@@ -495,11 +1311,11 @@
 </div>
 
 <!-- ===================== Open in Sale modal (delivered tasks) ===================== -->
-<div class="modal fade" id="tkSaleModal" tabindex="-1">
+<div class="modal fade tk-modal" id="tkSaleModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title"><i class="bi bi-receipt-cutoff me-2"></i>Open in Sale — <span id="tkSaleTaskNo"></span></h5>
+                <h5 class="modal-title fw-bold"><i class="bi bi-receipt-cutoff me-2"></i>Open in Sale — <span id="tkSaleTaskNo"></span></h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
@@ -510,23 +1326,23 @@
                     <div class="fw-bold" style="font-size:.84rem;">Items to prefill</div>
                     <div id="tkSaleItems" class="text-secondary" style="font-size:.82rem;"></div>
                 </div>
-                <div id="tkSalePrev" class="mb-3" style="display:none; font-size:.8rem;"></div>
+                <div id="tkSalePrev" class="tk-sale-prev mb-3" style="display:none; font-size:.8rem;"></div>
 
                 <div class="fw-bold mb-2" style="font-size:.84rem;">
                     Which sale type is this delivery? <span class="text-danger">*</span>
                 </div>
                 <div id="tkSaleTypes"></div>
-                <div class="text-danger mt-2" id="tkSaleError" style="display:none; font-size:.82rem;"></div>
+                <div class="text-danger fw-semibold mt-2" id="tkSaleError" style="display:none; font-size:.82rem;"></div>
 
-                <div class="alert alert-secondary mt-3 mb-0" style="font-size:.78rem; background:#0f172a; border-color:#334155; color:#cbd5e1;">
+                <div class="tk-info-banner mt-3 mb-0" style="font-size:.78rem;">
                     <i class="bi bi-shield-lock me-1"></i>
                     Tasker stays isolated — this only opens the Sales screen prefilled; nothing is written
                     to any sales, stock or ledger table.
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-success fw-bold" id="tkSaleOpenBtn" disabled>
+                <button type="button" class="btn tk-btn tk-btn-muted" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn tk-btn tk-btn-sale" id="tkSaleOpenBtn" disabled>
                     <i class="bi bi-box-arrow-up-right me-1"></i> Open in Sales
                 </button>
             </div>
@@ -534,5 +1350,5 @@
     </div>
 </div>
 
-<script src="{{ url_for('static', filename='tasker.js') }}?v=7"></script>
+<script src="{{ url_for('static', filename='tasker.js') }}?v=8"></script>
 {% endblock %}
