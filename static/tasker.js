@@ -65,18 +65,18 @@
     // ---------------------------------------------------------------- sound
     var alarmTimer = null;
     function alarmStart() {
-        if (window.AMSTaskerSiren) window.AMSTaskerSiren.start();
+        if (window.AMSTaskerSiren) window.AMSTaskerSiren.start('board');
         updateSoundButton();
         if (alarmTimer) return;
         // Browsers only allow audio after a user gesture — keep retrying.
         alarmTimer = setInterval(function () {
-            if (window.AMSTaskerSiren) window.AMSTaskerSiren.start();
+            if (window.AMSTaskerSiren) window.AMSTaskerSiren.start('board');
             updateSoundButton();
         }, 1000);
     }
     function alarmStop() {
         if (alarmTimer) { clearInterval(alarmTimer); alarmTimer = null; }
-        if (window.AMSTaskerSiren) window.AMSTaskerSiren.stop();
+        if (window.AMSTaskerSiren) window.AMSTaskerSiren.stop('board');
         updateSoundButton();
     }
     function updateSoundButton() {
@@ -93,7 +93,7 @@
         document.addEventListener(ev, function () {
             if (!window.AMSTaskerSiren || !alarmTimer) return;
             window.AMSTaskerSiren.unlock().then(function () {
-                window.AMSTaskerSiren.start();
+                window.AMSTaskerSiren.start('board');
                 updateSoundButton();
             });
         }, { passive: true });
@@ -964,7 +964,7 @@
             soundBtn.addEventListener('click', function () {
                 if (!window.AMSTaskerSiren) return;
                 window.AMSTaskerSiren.unlock().then(function () {
-                    window.AMSTaskerSiren.start();
+                    window.AMSTaskerSiren.start('board');
                     updateSoundButton();
                 });
             });
@@ -974,12 +974,12 @@
             testSirenBtn.addEventListener('click', function () {
                 if (!window.AMSTaskerSiren) return;
                 window.AMSTaskerSiren.unlock().then(function () {
-                    window.AMSTaskerSiren.start();
+                    window.AMSTaskerSiren.start('board');
                     updateSoundButton();
                     // A test burst only — never silence a real alarm.
                     setTimeout(function () {
                         if (!alarmTimer) {
-                            window.AMSTaskerSiren.stop();
+                            window.AMSTaskerSiren.stop('board');
                             updateSoundButton();
                         }
                     }, 2500);

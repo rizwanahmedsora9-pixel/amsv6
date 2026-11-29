@@ -9,6 +9,7 @@
     'use strict';
 
     var audio = { ctx: null, siren: null, want: false };
+    var owners = {};
 
     function getCtx() {
         if (audio.ctx) return audio.ctx;
@@ -73,7 +74,9 @@
         audio.siren = { osc1: osc1, osc2: osc2, lfo: lfo, master: master };
     }
 
-    function start() {
+    function start(owner) {
+        owner = owner || 'default';
+        owners[owner] = true;
         audio.want = true;
         var ctx = getCtx();
         if (!ctx) return false;
@@ -82,7 +85,7 @@
                 var p = ctx.resume();
                 if (p && p.then) {
                     p.then(function () {
-                        if (audio.want) start();
+                        if (audio.want && owners[owner]) start(owner);
                     }).catch(function () { /* still blocked — retry on next poll */ });
                 }
             } catch (e) { /* still blocked — retry on next poll */ }
@@ -92,7 +95,9 @@
         return true;
     }
 
-    function stop() {
+    function stop(owner) {
+        delete owners[owner || 'default'];
+        if (Object.keys(owners).length) return;
         audio.want = false;
         if (!audio.siren) return;
         var ctx = audio.ctx;

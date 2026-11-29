@@ -134,6 +134,18 @@ SIDEBAR_LINKS: Tuple[NavLink, ...] = (
         default_category=None,
         description="Isolated delivery tracking board: note → loaded → dispatched → delivered, with deadlines and an overdue alarm.",
     ),
+    NavLink(
+        key="payment_promises",
+        label="Payment Promises",
+        icon="bi-calendar-check",
+        endpoint="payment_promises.board",
+        fallback_url="/payment-promises",
+        exact=("/payment-promises",),
+        prefix=("/payment-promises",),
+        perm=lambda can, user: True,
+        default_category=None,
+        description="Isolated supplier and party payment promise tracker with overdue alarms.",
+    ),
     # ---- Inventory ------------------------------------------------------
     NavLink(
         key="stock_summary",
@@ -619,15 +631,21 @@ def effective_layout() -> Dict[str, object]:
         category = link.default_category
         if category not in known_categories:
             category = None
-        items.append(
-            {
-                "key": link.key,
-                "category": category,
-                "hidden": False,
-                "label": None,
-                "icon": None,
-            }
-        )
+        item = {
+            "key": link.key,
+            "category": category,
+            "hidden": False,
+            "label": None,
+            "icon": None,
+        }
+        # On an existing customised layout, introduce this option immediately
+        # after Tasker; subsequent custom placement remains entirely user-owned.
+        tasker_index = next((i for i, row in enumerate(items) if row["key"] == "tasker"), None)
+        if link.key == "payment_promises" and tasker_index is not None:
+            item["category"] = items[tasker_index]["category"]
+            items.insert(tasker_index + 1, item)
+        else:
+            items.append(item)
     return {"customized": True, "categories": categories, "items": items}
 
 
