@@ -196,6 +196,124 @@ def log_event(task, event, detail=''):
 
 
 # ---------------------------------------------------------------------------
+# Plan vs actual — the four stamped stages against their planned times
+# ---------------------------------------------------------------------------
+# The admin sets two times: the NOTE deadline ("first look") and the DELIVERY
+# deadline ("time allowed").  Between them the floor must load and dispatch, so
+# the window Note -> Delivery is split into three equal steps (owner decision
+# 2026-11-29):
+#
+#     Noted      = note_deadline_at
+#     Loaded     = note + step        (1/3 of the window)
+#     Dispatched = note + 2*step      (2/3 of the window)
+#     Delivered  = delivery_deadline_at
+#
+# The plan is derived, never stored: no schema change, and tasks created before
+# this feature get a plan too.  Each stage's clock stops on its own stamp and
+# records how far before/after its planned time it happened.
+STAGE_PLAN = (
+    # (key, label) — the four stamped stages, in order
+    ('noted', 'Noted'),
+    ('loaded', 'Loaded'),
+    ('dispatched', 'Dispatched'),
+    ('delivered', 'Delivered'),
+)
+
+
+def plan_times(task):
+    """Planned moment for each stage, derived from the two admin deadlines.
+
+    Returns ``{stage: (planned_datetime|None, derived_bool)}``.  ``derived`` is
+    True for the two interpolated middle stages and False for the two times the
+    admin actually typed.
+    """
+    plan = {
+        'noted': (task.note_deadline_at, False),
+        'loaded': (None, True),
+        'dispatched': (None, True),
+        'delivered': (task.delivery_deadline_at, False),
+    }
+    start, end = task.note_deadline_at, task.delivery_deadline_at
+    if start is None or end is None or end <= start:
+        return plan
+    span = end - start
+    plan['loaded'] = (start + span / 3, True)
+    plan['dispatched'] = (start + span * 2 / 3, True)
+    return plan
+
+
+def _stamp_at(task, stage):
+    return getattr(task, f'{stage}_at', None)
+
+
+def _stamp_by(task, stage):
+    return getattr(task, f'{stage}_by', None)
+
+
+def stage_plan(task):
+    """Plan-vs-actual rows for the four stages (JSON-ready, serialisable).
+
+    Each row carries the planned time, the actual stamp, the frozen
+    before/after result (``timing``) and how long the step itself took
+    (``step_seconds`` = this stamp minus the previous stage's stamp).  Nothing
+    here moves once a stage is stamped.
+    """
+    plan = plan_times(task)
+    rows = []
+    previous_at = task.created_at
+    for key, label in STAGE_PLAN:
+        planned, derived = plan.get(key, (None, False))
+        actual = _stamp_at(task, key)
+        timing = compute_timing(
+            planned, actual,
+            verb=label,
+            include_total_mins=(key == 'delivered'),
+        )
+        step_seconds = None
+        if actual is not None and previous_at is not None:
+            step_seconds = int(round((actual - previous_at).total_seconds()))
+            previous_at = actual
+        if actual is not None:
+            status = 'done'
+        elif task.status == 'CANCELLED':
+            status = 'stopped'
+        elif planned is not None and pk_model_now() > planned:
+            status = 'late'
+        elif planned is None:
+            status = 'no_plan'
+        else:
+            status = 'pending'
+        rows.append({
+            'key': key,
+            'label': label,
+            'planned_at': iso(planned),
+            'plan_derived': derived,
+            'actual_at': iso(actual),
+            'by_user': _stamp_by(task, key),
+            'status': status,
+            'timing': timing,
+            'step_seconds': step_seconds,
+            'step_duration': (
+                _format_timing_duration(abs(step_seconds))[0]
+                if step_seconds is not None else None
+            ),
+        })
+    total = None
+    if task.created_at and task.delivered_at:
+        total = int(round((task.delivered_at - task.created_at).total_seconds()))
+    return {
+        'rows': rows,
+        'window_seconds': (
+            int(round((task.delivery_deadline_at - task.note_deadline_at).total_seconds()))
+            if task.note_deadline_at and task.delivery_deadline_at
+            and task.delivery_deadline_at > task.note_deadline_at else None
+        ),
+        'total_seconds': total,
+        'total_duration': _format_timing_duration(abs(total))[0] if total is not None else None,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Deadline / alarm logic
 # ---------------------------------------------------------------------------
 def note_overdue_now(task, now):
@@ -428,6 +546,10 @@ def task_to_dict(task: TaskerTask, with_items=True):
         'cancelled_by': task.cancelled_by,
         'cancelled_at': iso(task.cancelled_at),
         'cancel_reason': task.cancel_reason or '',
+        # Plan vs actual: the four stages, their planned times and the frozen
+        # before/after result.  Derived from the two admin deadlines — no new
+        # column, no migration.
+        'plan': stage_plan(task),
     }
     if with_items:
         data['items'] = [item_to_dict(i) for i in (task.items or [])]
