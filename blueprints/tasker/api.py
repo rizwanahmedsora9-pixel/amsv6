@@ -24,13 +24,19 @@ from models import (
 )
 
 from ._common import (
+    SALE_TYPES,
+    SALE_TYPE_BY_KEY,
+    SALE_TYPE_ERROR,
     STAGE_ORDER,
     TERMINAL_STATUSES,
+    build_sale_url,
+    can_open_sale,
     cleanup_to_dict,
     delete_tasks,
     event_to_dict,
     get_or_create_settings,
     is_admin,
+    iso,
     log_event,
     next_task_no,
     parse_deadline,
@@ -106,6 +112,35 @@ def api_board():
 
     visible = [t for t in tasks if _match(t)]
 
+    # Latest "opened in Sale" hand-off per task — ONE grouped query for the
+    # visible ids (never an N+1), read straight from tasker_event.
+    sale_open = {}
+    visible_ids = [t.id for t in visible]
+    if visible_ids:
+        latest = (
+            db.session.query(
+                TaskerEvent.task_id,
+                db.func.max(TaskerEvent.id).label('last_id'),
+            )
+            .filter(
+                TaskerEvent.event == 'SALE_OPEN',
+                TaskerEvent.task_id.in_(visible_ids),
+            )
+            .group_by(TaskerEvent.task_id)
+            .subquery()
+        )
+        rows = (
+            db.session.query(TaskerEvent)
+            .join(latest, TaskerEvent.id == latest.c.last_id)
+            .all()
+        )
+        for ev in rows:
+            sale_open[ev.task_id] = {
+                'label': (ev.detail or '').strip() or 'Sale',
+                'by_user': ev.by_user or '',
+                'at': iso(ev.at),
+            }
+
     counts = {s: 0 for s in STAGE_ORDER}
     counts['CANCELLED'] = 0
     overdue = 0
@@ -129,6 +164,11 @@ def api_board():
     return jsonify({
         'now': now.isoformat(timespec='seconds'),
         'is_admin': is_admin(),
+        'can_open_sale': can_open_sale(),
+        'sale_types': [
+            {'key': t.key, 'label': t.label, 'hint': t.hint, 'paid': t.paid}
+            for t in SALE_TYPES
+        ],
         'cleanup': {
             'deleted': int((auto_clean or {}).get('deleted') or 0),
             'skipped': (auto_clean or {}).get('skipped'),
@@ -144,7 +184,62 @@ def api_board():
             'cancelled': counts.get('CANCELLED', 0),
             'overdue': overdue,
         },
-        'tasks': [task_to_dict(t) for t in visible],
+        'tasks': [
+            dict(task_to_dict(t), sale_open=sale_open.get(t.id))
+            for t in visible
+        ],
+    })
+
+
+# ---------------------------------------------------------------------------
+# Open in Sale (PART B) — asks for the sale type, then hands the cashier a
+# prefilled link to the existing Sales screen.  This endpoint writes exactly one
+# tasker_event('SALE_OPEN') row and nothing else — no sale, no draft, no stock,
+# no ledger, no session.
+# ---------------------------------------------------------------------------
+@tasker_bp.route('/api/tasks/<int:task_id>/open_sale', methods=['POST'])
+@login_required
+def api_task_open_sale(task_id):
+    if not can_open_sale():
+        return jsonify({'success': False, 'error': 'You cannot open Sales.'}), 403
+
+    task = TaskerTask.query.get_or_404(task_id)
+    if task.status != 'DELIVERED':
+        return jsonify({
+            'success': False,
+            'error': 'Only a DELIVERED task can be opened in Sale.',
+        }), 400
+
+    payload = request.get_json(silent=True) or {}
+    key = str(payload.get('sale_type') or '').strip().lower()
+    sale_type = SALE_TYPE_BY_KEY.get(key)
+    if sale_type is None:
+        return jsonify({'success': False, 'error': SALE_TYPE_ERROR}), 400
+
+    now = pk_model_now()
+    try:
+        url = build_sale_url(task, sale_type)
+    except Exception:
+        db.session.rollback()
+        logging.getLogger('tasker').exception('Tasker open_sale link build failed')
+        return jsonify({
+            'success': False,
+            'error': 'Could not build the Sales link. Try again.',
+        }), 500
+
+    log_event(task, 'SALE_OPEN', sale_type.label)
+    db.session.commit()
+    return jsonify({
+        'success': True,
+        'sale_type': sale_type.key,
+        'label': sale_type.label,
+        'category': sale_type.category,
+        'url': url,
+        'task': dict(task_to_dict(task), sale_open={
+            'label': sale_type.label,
+            'by_user': current_user.username or '',
+            'at': iso(now),
+        }),
     })
 
 

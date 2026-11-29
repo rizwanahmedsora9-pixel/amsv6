@@ -6,11 +6,14 @@ writes sales, delivery, billing, stock or cash code.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import datetime, timedelta
+from typing import NamedTuple
+from urllib.parse import urlencode
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, url_for
 from flask_login import current_user
 
 from models import (
@@ -40,7 +43,7 @@ MODULE_CONFIG = {
     ),
     'url_prefix': '/tasker',
     'enabled': True,
-    'version': '1.2.0',
+    'version': '1.3.0',
     'author': 'AMS',
     'requires_login': True,
 }
@@ -77,6 +80,108 @@ def require_admin():
 
 def _actor():
     return (getattr(current_user, 'username', None) or '').strip() or None
+
+
+# ---------------------------------------------------------------------------
+# "Open in Sale" hand-off — the ONLY bridge between Tasker and Sales
+# ---------------------------------------------------------------------------
+# Tasker asks the cashier *which* sale type this delivery is, then opens the
+# existing Sales screen with the New Sale sheet prefilled.  Tasker never
+# creates a sale, a draft, a reservation or a stock movement: the only write is
+# one ``tasker_event('SALE_OPEN')`` row, and nothing from the sales package is
+# imported here (the category texts below are plain strings, matched against
+# the Sales-side ``SALE_CATEGORY_CHOICES`` constant at the far end of the link).
+class SaleType(NamedTuple):
+    key: str          # what Tasker's own API accepts: cash / due / booking / …
+    category: str     # the real DirectSale.category in the Sales module
+    label: str        # short label in the Tasker UI
+    hint: str         # one-line explanation under the label
+    paid: bool        # "paid now" (cash money moves at the counter)
+
+
+SALE_TYPES = (
+    SaleType('cash',        'Cash',              'Cash',
+             'Customer pays now — unbilled cash sale', True),
+    SaleType('due',         'Credit Customer',   'Due',
+             'Full value on credit against the client ledger', False),
+    SaleType('booking',     'Booking Delivery',  'Booking',
+             'Delivered against an existing booking at the booked rate', False),
+    SaleType('booking_due', 'Mixed Transaction', 'Booking + Due',
+             'Part from the booking, balance on credit', False),
+    SaleType('open_khata',  'Open Khata',        'Open Khata',
+             'Walk-in / open khata account', False),
+)
+SALE_TYPE_BY_KEY = {t.key: t for t in SALE_TYPES}
+
+SALE_TYPE_ERROR = 'Choose a sale type: cash, due, booking, booking + due, open khata.'
+
+
+def can_open_sale():
+    """The same permission gate the Sales sidebar link uses.
+
+    A user who cannot open the Sales screen must not be offered the hand-off,
+    and the API refuses it too.  The import is defensive so an older tree
+    without ``app.services.permissions`` still behaves like the rest of Tasker
+    (admin/root only).
+    """
+    try:
+        from app.services.permissions import _user_can
+        return bool(_user_can('can_manage_sales'))
+    except Exception:  # pragma: no cover - only on a tree without the module
+        return is_admin()
+
+
+def sale_payload(task, limit=25):
+    """Item lines handed to Sales: name + qty + unit, nothing else.
+
+    The names are the task's own snapshots — they are never re-resolved
+    against the Material master and never written back anywhere.
+    """
+    lines = []
+    for item in (task.items or []):
+        if len(lines) >= limit:
+            break
+        name = (item.material_name or '').strip()
+        if not name:
+            continue
+        lines.append({
+            'name': name[:160],
+            'qty': fmt_num(item.qty),
+            'unit': (item.unit or '').strip()[:20],
+        })
+    return lines
+
+
+def _resolve_client_code(name):
+    """Read-only Client lookup for a task that carries no client code."""
+    name = (name or '').strip()
+    if not name:
+        return ''
+    row = (
+        Client.query
+        .filter(Client.name.ilike(name))
+        .order_by(Client.is_active.desc(), Client.id.asc())
+        .first()
+    )
+    return (row.code or '').strip() if row else ''
+
+
+def build_sale_url(task, sale_type):
+    """Deep link into the existing Sales screen (server-built query string)."""
+    try:
+        base = url_for('direct_sales_page')
+    except Exception:  # pragma: no cover - only outside a request/app context
+        base = '/direct_sales'
+    client_code = (task.client_code or '').strip() or _resolve_client_code(task.client_name)
+    params = [
+        ('new_sale', '1'),
+        ('sale_type', sale_type.category),
+        ('client_code', client_code),
+        ('client_name', (task.client_name or '').strip()),
+        ('task_no', (task.task_no or '').strip()),
+        ('items', json.dumps(sale_payload(task), separators=(',', ':'))),
+    ]
+    return base + '?' + urlencode(params)
 
 
 def log_event(task, event, detail=''):
