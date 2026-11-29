@@ -975,7 +975,7 @@ def test_delivered_task_stops_timer_and_exposes_before_and_after_deadline(desk, 
 def test_tasker_page_has_theme_tokens_and_vivid_button_classes(desk):
     _, admin = desk
     html = admin.get('/tasker').get_data(as_text=True)
-    assert 'tasker.js?v=9' in html
+    assert 'tasker.js?v=10' in html
     assert 'html[data-theme="light"]' in html
     assert 'tk-timing-early' in html
     assert 'tk-timing-late' in html
@@ -984,7 +984,7 @@ def test_tasker_page_has_theme_tokens_and_vivid_button_classes(desk):
     assert 'tk-btn-danger' in html
     # Inside the Tasker board block itself, no dim outline buttons remain.
     board_start = html.index('id="tkCleanBtn"')
-    board_end = html.index('tasker.js?v=9')
+    board_end = html.index('tasker.js?v=10')
     assert 'btn-outline-' not in html[board_start:board_end]
 
 
@@ -1142,7 +1142,7 @@ def test_plan_reaches_the_page_and_the_board_payload(desk, clerk):
     assert row['plan']['rows'] and row['plan']['rows'][0]['key'] == 'noted'
 
     html = clerk.get('/tasker').get_data(as_text=True)
-    assert 'tasker.js?v=9' in html
+    assert 'tasker.js?v=10' in html
     assert '.tk-stage-strip' in html
     assert '.tk-plan-table' in html
 

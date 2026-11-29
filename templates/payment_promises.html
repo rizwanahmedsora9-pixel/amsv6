@@ -1,0 +1,29 @@
+{% extends "layout.html" %}
+{% block content %}
+<style>
+.pp-wrap{max-width:1500px;margin:auto}.pp-panel{background:var(--bs-body-bg);border:1px solid var(--bs-border-color);border-radius:16px;overflow:hidden;height:100%;box-shadow:0 6px 22px rgba(0,0,0,.07)}
+.pp-head{padding:18px 20px;border-bottom:1px solid var(--bs-border-color);display:flex;align-items:center;justify-content:space-between;gap:12px}.pp-pending .pp-head{border-top:4px solid #f59e0b}.pp-completed .pp-head{border-top:4px solid #22c55e}.pp-count{background:#e2e8f0;color:#172554;border-radius:30px;padding:4px 12px;font-weight:800}.pp-list{padding:14px;display:grid;gap:12px}.pp-row{border:1px solid var(--bs-border-color);border-radius:12px;padding:15px}.pp-row.overdue{border:2px solid #dc2626;background:rgba(220,38,38,.10)}.pp-title{font-weight:800;font-size:1.05rem;overflow-wrap:anywhere}.pp-meta{font-size:.88rem;opacity:.85}.pp-amount{font-size:1.15rem;font-weight:800}.pp-tag{display:inline-block;padding:3px 9px;border-radius:30px;background:#fef3c7;color:#78350f;font-weight:700;font-size:.75rem}.pp-tag.done{background:#dcfce7;color:#14532d}.pp-tag.late{background:#fee2e2;color:#991b1b}.pp-empty{text-align:center;padding:36px 10px;opacity:.65}.pp-note{white-space:pre-wrap;overflow-wrap:anywhere}.pp-history{font-size:.8rem}.pp-intro{opacity:.8}.pp-form-label{font-weight:600}
+</style>
+<div class="pp-wrap">
+  <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+    <div><h3 class="fw-bold mb-1"><i class="bi bi-calendar-check me-2"></i>Payment Promises</h3><div class="pp-intro">Track promises to suppliers and parties. This does not record payments or change any ledger.</div></div>
+    {% if is_admin %}<button class="btn btn-primary fw-bold" data-bs-toggle="modal" data-bs-target="#ppCreateModal"><i class="bi bi-plus-lg me-1"></i> New promise</button>{% endif %}
+  </div>
+  <div id="ppError" class="alert alert-danger d-none" role="alert"></div>
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3"><span class="pp-intro me-auto">Dates and times are Pakistan time. Overdue pending promises trigger the shared alarm.</span><input id="ppSearch" class="form-control" style="max-width:300px" placeholder="Search name, number or note" aria-label="Search promises"></div>
+  <div class="row g-3">
+    <div class="col-12 col-lg-6"><section class="pp-panel pp-pending"><div class="pp-head"><div><h5 class="fw-bold mb-1"><i class="bi bi-hourglass-split me-2"></i>All Pending</h5><div class="pp-meta">Promises still to be fulfilled</div></div><span class="pp-count" id="ppPendingCount">0</span></div><div class="pp-list" id="ppPending"><div class="pp-empty">Loading…</div></div></section></div>
+    <div class="col-12 col-lg-6"><section class="pp-panel pp-completed"><div class="pp-head"><div><h5 class="fw-bold mb-1"><i class="bi bi-check2-circle me-2"></i>Completed</h5><div class="pp-meta">Promises marked fulfilled</div></div><span class="pp-count" id="ppCompletedCount">0</span></div><div class="pp-list" id="ppCompleted"><div class="pp-empty">Loading…</div></div></section></div>
+  </div>
+</div>
+{% if is_admin %}
+<div class="modal fade" id="ppCreateModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog"><form class="modal-content" id="ppCreateForm"><div class="modal-header"><h5 class="modal-title">New payment promise</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body">
+  <div class="mb-3"><label class="form-label pp-form-label" for="ppName">Supplier / party name</label><input class="form-control" id="ppName" maxlength="160" required></div>
+  <div class="row"><div class="col-sm-6 mb-3"><label class="form-label pp-form-label" for="ppType">Type</label><select class="form-select" id="ppType"><option>Supplier</option><option>Party</option></select></div><div class="col-sm-6 mb-3"><label class="form-label pp-form-label" for="ppAmount">Promised amount (Rs)</label><input class="form-control" id="ppAmount" type="number" min="0.01" max="99999999999999.99" step="0.01" required></div></div>
+  <div class="mb-3"><label class="form-label pp-form-label" for="ppDue">Promised date and time (Pakistan)</label><input class="form-control" id="ppDue" type="datetime-local" required></div>
+  <div><label class="form-label pp-form-label" for="ppNote">Note (optional)</label><textarea class="form-control" id="ppNote" maxlength="500" rows="2"></textarea></div><div class="alert alert-danger mt-3 d-none" id="ppCreateError" role="alert"></div>
+</div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit">Save promise</button></div></form></div></div>
+<div class="modal fade" id="ppResetModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog"><form class="modal-content" id="ppResetForm"><div class="modal-header"><h5 class="modal-title">Reschedule promise</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><p id="ppResetLabel"></p><label class="form-label" for="ppResetDue">New date and time (Pakistan)</label><input class="form-control mb-3" id="ppResetDue" type="datetime-local" required><label class="form-label" for="ppReason">Reason (optional)</label><input class="form-control" id="ppReason" maxlength="200"><div class="alert alert-danger mt-3 d-none" id="ppResetError" role="alert"></div></div><div class="modal-footer"><button class="btn btn-secondary" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit">Save new time</button></div></form></div></div>
+{% endif %}
+<script src="{{ url_for('static', filename='payment_promises.js') }}?v=1"></script>
+{% endblock %}

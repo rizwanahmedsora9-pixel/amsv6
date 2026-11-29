@@ -19,6 +19,8 @@
     var banner = null;
     var bannerText = null;
     var soundBtn = null;
+    var states = { tasker: null, promises: null };
+    var pollInFlight = false;
 
     // ------------------------------------------------------------- siren
     function siren() {
@@ -65,11 +67,11 @@
             '<div style="font-size:1.7rem;line-height:1;">🚨</div>' +
             '<div style="flex:1;min-width:0;">' +
               '<div style="font-weight:800;font-size:1rem;letter-spacing:.02em;">' +
-                '⚠ TASKER ALARM — <span id="amsTaskerAlarmText">deadline missed</span>' +
+                '⚠ DEADLINE ALARM — <span id="amsTaskerAlarmText">deadline missed</span>' +
               '</div>' +
               '<div style="font-size:.78rem;opacity:.92;margin-top:2px;">' +
-                'Police siren sounds until an admin opens the task and resets the time. ' +
-                'Normal users cannot silence it.' +
+                'Open Tasker or Payment Promises to resolve an overdue deadline. ' +
+                'It clears when the work is completed or an admin reschedules it.' +
               '</div>' +
             '</div>' +
             '<button type="button" id="amsTaskerSoundBtn" ' +
@@ -86,7 +88,8 @@
             var s = siren();
             if (!s) return;
             s.unlock().then(function () {
-                s.start();
+                if (!banner) return;
+                s.start('global');
                 updateSoundBtn();
             }).catch(function () {
                 soundBtn.textContent = '🔇 Click again to enable';
@@ -132,29 +135,35 @@
         }).join(', ');
     }
 
-    // ------------------------------------------------------------ refresh
+    // Each source is independent: a transient failure does not clear the
+    // last known state of the other source (or silence an active alarm).
     function refresh() {
-        fetch('/tasker/api/alarm_state', { credentials: 'same-origin' })
-            .then(function (r) {
-                if (!r.ok) throw new Error('alarm_state unavailable');
-                var ct = r.headers.get('content-type') || '';
-                if (ct.indexOf('json') === -1) throw new Error('not json');
+        if (pollInFlight) return;
+        pollInFlight = true;
+        function poll(key, url) {
+            return fetch(url, { credentials: 'same-origin' }).then(function (r) {
+                if (!r.ok || (r.headers.get('content-type') || '').indexOf('json') === -1) throw new Error('unavailable');
                 return r.json();
-            })
-            .then(function (data) {
-                if (data && data.overdue_count > 0) {
-                    ensureBanner();
-                    if (bannerText) bannerText.textContent = alarmText(data);
-                    var s = siren();
-                    if (s) s.start();
-                    updateSoundBtn();
-                } else {
-                    removeBanner();
-                    var s2 = siren();
-                    if (s2) s2.stop();
-                }
-            })
-            .catch(function () { /* logged out or transient — stay quiet */ });
+            }).then(function (data) { states[key] = data; }).catch(function () {});
+        }
+        Promise.all([poll('tasker', '/tasker/api/alarm_state'),
+                     poll('promises', '/payment-promises/api/alarm_state')]).then(function () {
+            var t = states.tasker, p = states.promises, messages = [];
+            if (t && t.overdue_count > 0) messages.push('Tasker: ' + alarmText(t));
+            if (p && p.overdue_count > 0) messages.push('Payment promises: ' + (p.promises || []).map(function (r) { return r.number + ' (' + r.party_name + ')'; }).join(', '));
+            if (messages.length) {
+                ensureBanner();
+                if (bannerText) bannerText.textContent = messages.join(' | ');
+                var s = siren();
+                if (s) s.start('global');
+                updateSoundBtn();
+            } else if (t && p) {
+                removeBanner();
+                var s2 = siren();
+                if (s2) s2.stop('global');
+            }
+            pollInFlight = false;
+        });
     }
 
     function boot() {
@@ -171,10 +180,11 @@
         ['pointerdown', 'keydown'].forEach(function (ev) {
             document.addEventListener(ev, function () {
                 var s = siren();
-                if (!s) return;
+                if (!s || !banner) return;
                 if (s.state() === 'suspended') {
                     s.unlock().then(function () {
-                        s.start();
+                        if (!banner) return;
+                        s.start('global');
                         updateSoundBtn();
                     }).catch(function () {});
                 }
