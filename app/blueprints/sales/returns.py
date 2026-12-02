@@ -159,7 +159,7 @@ def material_returns_page():
             MaterialReturn.items.any(MaterialReturnItem.material_name.ilike(f'%{material_filter}%'))
         )
 
-    returns_pagination = returns_q.order_by(MaterialReturn.entry_seq.desc(), MaterialReturn.date_posted.desc(), MaterialReturn.id.desc()).paginate(
+    returns_pagination = returns_q.order_by(MaterialReturn.date_posted.asc(), MaterialReturn.entry_seq.asc(), MaterialReturn.id.asc()).paginate(
         page=page, per_page=per_page, error_out=False
     )
     clients = Client.query.filter_by(is_active=True).order_by(Client.name.asc()).all()

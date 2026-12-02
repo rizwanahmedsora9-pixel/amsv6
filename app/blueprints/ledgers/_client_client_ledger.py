@@ -12,7 +12,7 @@ def client_ledger(id):
         # place (app.services.ledgers) and every view calls them.
         entry_filter = client_material_entry_filter(client)
         pagination = Entry.query.filter(entry_filter, Entry.is_void == False).order_by(
-            Entry.date.desc()).paginate(page=page, per_page=10)
+            Entry.date.asc(), Entry.time.asc(), Entry.id.asc()).paginate(page=page, per_page=10)
         summary, total_qty = client_material_summary(client)
 
         pending_photos = {

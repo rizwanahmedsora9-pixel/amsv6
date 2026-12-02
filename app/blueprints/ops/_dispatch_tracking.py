@@ -63,7 +63,7 @@ def tracking():
                        Entry.nimbus_no.ilike(f'%{search}%'),
                        Entry.note.ilike(f'%{search}%')))
 
-        entry_rows = query.order_by(Entry.date.desc(), Entry.time.desc()).all()
+        entry_rows = query.order_by(Entry.date.asc(), Entry.time.asc(), Entry.id.asc()).all()
         for e in entry_rows:
             e.bill_ref = _entry_best_bill_ref(e)
             e.source_type = 'Entry'
@@ -124,7 +124,7 @@ def tracking():
                 ))
 
             code_by_client = {c.name: c.code for c in Client.query.with_entities(Client.name, Client.code).all()}
-            for p in pay_query.order_by(Payment.date_posted.desc(), Payment.id.desc()).all():
+            for p in pay_query.order_by(Payment.date_posted.asc(), Payment.id.asc()).all():
                 dt = p.date_posted or pk_now()
                 payment_rows.append(SimpleNamespace(
                     id=p.id,
@@ -149,7 +149,7 @@ def tracking():
         combined_rows = payment_rows if type_filter == 'PAYMENT' else (entry_rows + payment_rows)
         combined_rows.sort(
             key=lambda r: _parse_dt_safe(f"{(getattr(r, 'date', '') or '').strip()} {(getattr(r, 'time', '') or '').strip()}".strip()) or datetime.min,
-            reverse=True
+            reverse=False
         )
 
         per_page = 15

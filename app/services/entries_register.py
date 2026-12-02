@@ -2283,7 +2283,7 @@ def build_register(
         and _row_search_match(r, search)
     ]
 
-    rows.sort(key=lambda r: (r.sort_date, r.key), reverse=True)
+    rows.sort(key=lambda r: (r.sort_date, r.key))
 
     # Money totals have one authority: AccountTransaction rows that touch a
     # cash/bank account.  Source documents and party subledgers are never
@@ -2383,7 +2383,7 @@ def build_register_export(**kwargs) -> list[RegisterRow]:
         )
         and _row_search_match(r, kwargs.get("search", ""))
     ]
-    rows.sort(key=lambda r: (r.sort_date, r.key), reverse=True)
+    rows.sort(key=lambda r: (r.sort_date, r.key))
     return rows
 
 

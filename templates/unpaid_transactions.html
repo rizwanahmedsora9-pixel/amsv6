@@ -34,10 +34,7 @@
       <div class="col-md-7">
         <div class="text-white-50 small text-uppercase fw-bold">Total Outstanding Payables</div>
         <div class="payables-total text-warning fw-bold">Rs. {{ "{:,.2f}".format(total_outstanding or 0) }}</div>
-        <div class="text-white-50 filter-help mt-1">Calculated from the shared client ledger projection, including partial payments, returns, credits and adjustments. Undelivered bookings are shown separately and are <strong>not</strong> counted here.</div>
-        {% if (total_booking_commitment or 0) > 0 %}
-        <div class="text-warning small mt-1"><i class="bi bi-hourglass-split me-1"></i>Plus Rs. {{ "{:,.2f}".format(total_booking_commitment) }} of undelivered booking commitments (not a receivable).</div>
-        {% endif %}
+        <div class="text-white-50 filter-help mt-1">Outstanding balances match the client financial ledger, including bookings, payments, returns, credits and adjustments.</div>
       </div>
       <div class="col-md-5 text-md-end">
         <span class="badge rounded-pill bg-success-subtle text-success border border-success border-opacity-25 px-3 py-2">Live ledger balance</span>
@@ -128,7 +125,7 @@
         <tr>
           <th class="ps-4 py-3">Client</th>
           <th class="py-3">Account / Code</th>
-          <th class="py-3 text-end">Outstanding</th>
+          <th class="py-3 text-end">Ledger Balance</th>
           <th class="py-3">Last transaction</th>
           <th class="py-3">Last payment</th>
           <th class="py-3 text-center">Status</th>
@@ -143,7 +140,7 @@
             {% if row.status == 'Credit' %}<span class="badge bg-info-subtle text-info ms-2">Credit</span>{% endif %}
           </td>
           <td><span class="badge bg-dark border border-secondary text-white-50">{{ row.client_code or '—' }}</span></td>
-          <td class="text-end amount fw-bold {{ 'text-warning' if row.outstanding > 0 else 'text-success' }}">Rs. {{ "{:,.2f}".format(row.outstanding or 0) }}</td>
+          <td class="text-end amount fw-bold {{ 'text-warning' if row.balance > 0 else 'text-success' }}">Rs. {{ "{:,.2f}".format(row.balance or 0) }}</td>
           <td class="text-white-50">{{ row.last_transaction_date.strftime('%Y-%m-%d %H:%M') if row.last_transaction_date else '—' }}</td>
           <td class="text-white-50">{{ row.last_payment_date.strftime('%Y-%m-%d %H:%M') if row.last_payment_date else '—' }}</td>
           <td class="text-center"><span class="badge rounded-pill {{ 'bg-danger-subtle text-danger border border-danger border-opacity-25' if row.status == 'Outstanding' else ('bg-info-subtle text-info border border-info border-opacity-25' if row.status == 'Credit' else 'bg-success-subtle text-success border border-success border-opacity-25') }}">{{ row.status }}</span></td>

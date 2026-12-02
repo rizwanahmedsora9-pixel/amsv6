@@ -418,16 +418,16 @@ def grn():
     if sort_by == 'supplier':
         ordered_q = query.options(selectinload(GRN.items)).order_by(
             GRN.supplier.asc(),
-            GRN.entry_seq.desc(),
-            GRN.date_posted.desc(),
-            GRN.id.desc()
+            GRN.date_posted.asc(),
+            GRN.entry_seq.asc(),
+            GRN.id.asc()
         )
     else:
-        # entry_seq is permanent: editing a GRN cannot reorder the list.
+        # Show transaction dates chronologically; entry number breaks ties.
         ordered_q = query.options(selectinload(GRN.items)).order_by(
-            GRN.entry_seq.desc(),
-            GRN.date_posted.desc(),
-            GRN.id.desc()
+            GRN.date_posted.asc(),
+            GRN.entry_seq.asc(),
+            GRN.id.asc()
         )
 
     grn_pagination = ordered_q.paginate(page=page, per_page=per_page, error_out=False)

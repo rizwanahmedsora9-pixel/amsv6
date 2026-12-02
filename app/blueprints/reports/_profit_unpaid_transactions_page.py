@@ -101,7 +101,6 @@ def unpaid_transactions_page():
         selected_client=selected_client,
         filters=filters,
         total_outstanding=report["total_outstanding"],
-        total_booking_commitment=report.get("total_booking_commitment", 0),
         total_records=report["total"],
         page=report["page"],
         per_page=report["per_page"],
@@ -187,14 +186,14 @@ def export_current_payables():
     output = StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow([
-        "Client", "Account/Code", "Outstanding", "Last Transaction",
+        "Client", "Account/Code", "Ledger Balance", "Last Transaction",
         "Last Payment", "Status",
     ])
     for row in rows:
         writer.writerow([
             row.get("client_name") or row.get("name") or "",
             row.get("client_code") or row.get("code") or "",
-            f"{float(row.get('outstanding') or 0):.2f}",
+            f"{float(row.get('balance') or 0):.2f}",
             row["last_transaction_date"].strftime("%Y-%m-%d %H:%M") if row.get("last_transaction_date") else "",
             row["last_payment_date"].strftime("%Y-%m-%d %H:%M") if row.get("last_payment_date") else "",
             row.get("status") or "",

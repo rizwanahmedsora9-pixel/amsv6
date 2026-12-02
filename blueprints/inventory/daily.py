@@ -123,7 +123,7 @@ def daily_transactions():
         else: # Otherwise, do a 'contains' search on the name.
             q = q.filter(Entry.client.ilike(f'%{client_filter}%'))
         
-    entries_list = q.order_by(Entry.date.desc(), Entry.time.desc()).all()
+    entries_list = q.order_by(Entry.date.asc(), Entry.time.asc(), Entry.id.asc()).all()
     for e in entries_list:
         e.bill_ref = _entry_best_bill_ref(e)
         e.source_type = 'Entry'
@@ -186,7 +186,7 @@ def daily_transactions():
         # separately and disclosed instead of inflating the day's takings.
         from app.services.financial_ledgers import _is_cash_receipt as _is_cash_receipt_row
         client_code_map = {c.name: c.code for c in Client.query.with_entities(Client.name, Client.code).all()}
-        for p in pay_q.order_by(Payment.date_posted.desc(), Payment.id.desc()).all():
+        for p in pay_q.order_by(Payment.date_posted.asc(), Payment.id.asc()).all():
             if _is_cash_receipt_row(p):
                 payments_total += float(p.amount or 0)
             else:
@@ -214,7 +214,7 @@ def daily_transactions():
     all_rows.sort(
         key=lambda r: datetime.strptime(f"{(getattr(r, 'date', '') or '').strip()} {(getattr(r, 'time', '') or '').strip()}".strip(), '%Y-%m-%d %H:%M:%S')
         if (getattr(r, 'date', None) and getattr(r, 'time', None)) else datetime.min,
-        reverse=True
+        reverse=False
     )
     total = len(all_rows)
     pages = max(1, (total + per_page - 1) // per_page)

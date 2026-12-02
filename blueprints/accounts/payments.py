@@ -121,7 +121,7 @@ def client_payments():
     total_amount = q.with_entities(func.coalesce(func.sum(Payment.amount), 0)).scalar() or 0
     total_count = q.with_entities(func.count(func.distinct(Payment.id))).scalar() or 0
 
-    ordered_q = q.order_by(Payment.date_posted.desc(), Payment.id.desc())
+    ordered_q = q.order_by(Payment.date_posted.asc(), Payment.id.asc())
     payments = ordered_q.paginate(page=page, per_page=state['per_page'], error_out=False)
     if payments.pages and page > payments.pages:
         payments = ordered_q.paginate(page=payments.pages, per_page=state['per_page'], error_out=False)
@@ -197,7 +197,7 @@ def supplier_payments():
     total_amount = q.with_entities(func.coalesce(func.sum(SupplierPayment.amount), 0)).scalar() or 0
     total_count = q.with_entities(func.count(func.distinct(SupplierPayment.id))).scalar() or 0
 
-    ordered_q = q.order_by(SupplierPayment.date_posted.desc(), SupplierPayment.id.desc())
+    ordered_q = q.order_by(SupplierPayment.date_posted.asc(), SupplierPayment.id.asc())
     payments = ordered_q.paginate(page=page, per_page=state['per_page'], error_out=False)
     if payments.pages and page > payments.pages:
         payments = ordered_q.paginate(page=payments.pages, per_page=state['per_page'], error_out=False)

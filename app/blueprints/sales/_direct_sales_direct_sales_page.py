@@ -205,7 +205,7 @@ def direct_sales_page():
         if end_date:
             sales_q = sales_q.filter(posted_date <= end_date.isoformat())
 
-    sales_pagination = sales_q.order_by(DirectSale.entry_seq.desc(), DirectSale.date_posted.desc(), DirectSale.id.desc()).paginate(
+    sales_pagination = sales_q.order_by(DirectSale.date_posted.asc(), DirectSale.entry_seq.asc(), DirectSale.id.asc()).paginate(
         page=page, per_page=per_page, error_out=False
     )
     sales = sales_pagination.items

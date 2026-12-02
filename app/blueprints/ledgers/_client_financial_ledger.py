@@ -499,7 +499,7 @@ def financial_ledger(client_id):
     # A busy client can own tens of thousands of movements.  Rendering every
     # row (and an edit modal per row) produced a 265 MB page that took 15 s and
     # could exhaust a small server's RAM.  The ledger is therefore paged on the
-    # SERVER, newest first, while every total (opening balance, totals, net
+    # SERVER, oldest movements first, while every total (opening balance, totals, net
     # balance, per-row running balance and material balances) is still computed
     # over the client's complete history — the arithmetic is unchanged, only
     # the number of <tr> rows sent to the browser is bounded.
