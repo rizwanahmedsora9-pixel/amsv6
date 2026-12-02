@@ -544,7 +544,19 @@ def _build_client_ledger_rows(client):
             'cancel_amount': amount
         })
 
-    financial_history.sort(key=lambda x: _parse_dt(x.get('date')))
+    def _financial_row_sort_priority(row):
+        desc = (row.get('description') or '').strip().lower()
+        row_type = (row.get('type') or '').strip().lower()
+        if (
+            row_type in {'waive-off', 'waiveoff', 'discount'}
+            or 'discount' in desc
+            or 'waive-off' in desc
+            or 'waive off' in desc
+        ):
+            return 1
+        return 0
+
+    financial_history.sort(key=lambda x: (_parse_dt(x.get('date')), _financial_row_sort_priority(x)))
 
     opening_balance = _to_float_or_zero(getattr(client, 'opening_balance', 0))
     if opening_balance != 0:
