@@ -2,6 +2,7 @@
 from ._common import *  # noqa
 from app.services.client_identity import client_reference_filter
 from app.services.ledgers import client_material_entry_filter
+from itertools import groupby
 from sqlalchemy.orm import joinedload
 from app.services.booking_cancel_plan import build_client_booking_cancel_plan
 
@@ -80,16 +81,45 @@ def _booking_delivered_split(client):
 def _financial_row_sort_priority(row):
     desc = (row.get('description') or '').strip().lower()
     row_type = (row.get('type') or '').strip().lower()
-    if 'undelivered balance' in desc or row.get('is_informational'):
-        return 2
+    # Same-timestamp order is Booking (0) -> its undelivered-quantity note (1)
+    # -> discount / waive-off credit (2). The note is purely informational
+    # (no debit/credit) and must sit directly under the booking it describes;
+    # the discount credit follows the booking debit so the running balance
+    # never dips before the obligation is posted.
+    if (
+        'undelivered balance' in desc
+        or row.get('is_undelivered_note')
+        or row.get('is_informational')
+    ):
+        return 1
     if (
         row_type in {'waive-off', 'waiveoff', 'discount'}
         or 'discount' in desc
         or 'waive-off' in desc
         or 'waive off' in desc
     ):
-        return 1
+        return 2
     return 0
+
+
+def _newest_first_financial_rows(rows, parse_dt):
+    """Return an oldest-first financial history in newest-first display order.
+
+    The on-screen ledger lists the newest movement at the top, so the ordered
+    history is reversed for display. Rows stamped with the same timestamp are
+    reversed as one block rather than one by one: a booking and the
+    undelivered note (and any discount line) that carry its timestamp keep
+    their relative order, so the Booking row stays on top with its
+    informational lines directly underneath it. A plain ``reversed()`` flipped
+    every such pair and showed "Undelivered balance" above the booking it
+    describes.
+    """
+    blocks = [
+        list(group)
+        for _, group in groupby(rows, key=lambda r: parse_dt(r.get('date')))
+    ]
+    blocks.reverse()
+    return [row for block in blocks for row in block]
 
 
 def _finalise_financial_history(financial_history, parse_dt):
@@ -1280,7 +1310,10 @@ def financial_ledger(client_id):
     else:
         opening_only = [row for row in financial_history if row.get('bill_no') == 'OPENING']
         movements = [row for row in financial_history if row.get('bill_no') != 'OPENING']
-        movements_desc = list(reversed(movements))
+        # Newest first, but by timestamp block: rows sharing a timestamp keep
+        # their chronological order so a Booking stays above its undelivered
+        # note instead of being flipped underneath it.
+        movements_desc = _newest_first_financial_rows(movements, _parse_dt)
         financial_pages = max(1, (len(movements_desc) + per_page - 1) // per_page)
         financial_page = min(page, financial_pages)
         start = (financial_page - 1) * per_page
