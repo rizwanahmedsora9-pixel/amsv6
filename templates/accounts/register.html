@@ -1,0 +1,287 @@
+{% extends "layout.html" %}
+
+{% block title %}All Entries Register{% endblock %}
+
+{% block content %}
+<style>
+    .reg-header {
+        background: linear-gradient(135deg, rgba(14,165,233,.16), rgba(99,102,241,.16));
+        border: 1px solid rgba(148,163,184,.22);
+        border-radius: 16px; padding: 18px 22px; margin-bottom: 18px;
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 14px; flex-wrap: wrap;
+    }
+    .reg-header h2 { margin: 0; font-weight: 700; }
+    .reg-header .subtitle { color: var(--text-muted); font-size: .9rem; margin-top: 4px; }
+    .reg-kpi { border: 0; border-radius: 14px; color: #fff; min-height: 106px; }
+    .reg-kpi .card-body { padding: 15px 17px; }
+    .reg-kpi .label { text-transform: uppercase; letter-spacing: .6px; font-size: .68rem; font-weight: 700; opacity: .9; }
+    .reg-kpi .value { font-size: 1.35rem; font-weight: 800; line-height: 1.2; margin-top: 5px; }
+    .reg-kpi.in { background: linear-gradient(135deg,#059669,#10b981); }
+    .reg-kpi.out { background: linear-gradient(135deg,#dc2626,#f97316); }
+    .reg-kpi.net { background: linear-gradient(135deg,#4f46e5,#6366f1); }
+    .reg-kpi.warn { background: linear-gradient(135deg,#b45309,#f59e0b); }
+    .reg-filters { border-radius: 14px; border: 1px solid rgba(148,163,184,.2); }
+    .reg-filters .card-body { padding: 15px; }
+    .reg-table { font-size: .82rem; }
+    .reg-table th { white-space: nowrap; font-size: .72rem; text-transform: uppercase; letter-spacing: .4px; }
+    .reg-table td { vertical-align: middle; }
+    .reg-table .amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .reg-badge { display: inline-block; border-radius: 999px; padding: 2px 8px; font-size: .68rem; font-weight: 700; white-space: nowrap; }
+    .reg-badge.role-source { background: rgba(14,165,233,.16); color: #0284c7; }
+    .reg-badge.role-party_subledger { background: rgba(99,102,241,.16); color: #6366f1; }
+    .reg-badge.role-account_posting { background: rgba(5,150,105,.16); color: #059669; }
+    .reg-badge.role-projection { background: rgba(100,116,139,.18); color: #64748b; }
+    .reg-badge.role-exception { background: rgba(220,38,38,.14); color: #dc2626; }
+    .reg-badge.role-audit_tombstone { background: rgba(120,53,15,.16); color: #92400e; }
+    .reg-badge.st-posted { background: rgba(5,150,105,.14); color: #059669; }
+    .reg-badge.st-unposted { background: rgba(245,158,11,.2); color: #b45309; }
+    .reg-badge.st-partial { background: rgba(245,158,11,.2); color: #b45309; }
+    .reg-badge.st-orphan { background: rgba(220,38,38,.16); color: #dc2626; }
+    .reg-badge.st-mismatch { background: rgba(220,38,38,.16); color: #dc2626; }
+    .reg-badge.st-void { background: rgba(100,116,139,.16); color: #64748b; }
+    .reg-badge.st-info { background: rgba(14,165,233,.12); color: #0284c7; }
+    .reg-badge.st-deleted { background: rgba(120,53,15,.16); color: #92400e; }
+    .reg-flag { font-size: .64rem; border-radius: 4px; padding: 1px 5px; background: rgba(100,116,139,.13); color: var(--text-muted); margin: 1px 2px 1px 0; display: inline-block; }
+    .reg-link { text-decoration: none; }
+    .reg-link:hover { text-decoration: underline; }
+    .reg-exception { color: #dc2626; font-size: .72rem; }
+    .reg-note { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .reg-legend { font-size: .78rem; color: var(--text-muted); }
+    .reg-legend code { color: inherit; }
+</style>
+
+<div class="reg-header">
+    <div>
+        <h2><i class="bi bi-journal-text me-2"></i>All Entries Register</h2>
+        <div class="subtitle">Every financial record — source documents, party subledgers, account postings, cash-flow metadata, exceptions and deleted audit snapshots.</div>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <a class="btn btn-outline-primary" href="{{ export_url }}">
+            <i class="bi bi-download me-1"></i>Export CSV
+        </a>
+        <a class="btn btn-outline-secondary" href="{{ url_for('accounts.dashboard') }}">
+            <i class="bi bi-arrow-left me-1"></i>Accounts
+        </a>
+    </div>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-6 col-xl-3">
+        <div class="card reg-kpi in"><div class="card-body">
+            <div class="label">Money In (de-duplicated)</div>
+            <div class="value">Rs. {{ "%.2f"|format(totals.money_in) }}</div>
+        </div></div>
+    </div>
+    <div class="col-6 col-xl-3">
+        <div class="card reg-kpi out"><div class="card-body">
+            <div class="label">Money Out (de-duplicated)</div>
+            <div class="value">Rs. {{ "%.2f"|format(totals.money_out) }}</div>
+        </div></div>
+    </div>
+    <div class="col-6 col-xl-3">
+        <div class="card reg-kpi net"><div class="card-body">
+            <div class="label">Net</div>
+            <div class="value">Rs. {{ "%.2f"|format(totals.net) }}</div>
+        </div></div>
+    </div>
+    <div class="col-6 col-xl-3">
+        <div class="card reg-kpi warn"><div class="card-body">
+            <div class="label">Exceptions / Unposted</div>
+            <div class="value">{{ totals.exceptions }}</div>
+            <div class="small">Unposted in: Rs. {{ "%.2f"|format(totals.unposted_in) }} · out: Rs. {{ "%.2f"|format(totals.unposted_out) }}</div>
+        </div></div>
+    </div>
+</div>
+<div class="small text-muted mb-3">
+    Posted totals are actual cash/bank movements. Unposted source money would bring
+    expected in/out to Rs. {{ "%.2f"|format(totals.expected_in) }} / Rs. {{ "%.2f"|format(totals.expected_out) }}
+    (expected net Rs. {{ "%.2f"|format(totals.expected_net) }}). These are shown separately so
+    imports/legacy gaps are visible without being counted as posted cash.
+</div>
+
+<div class="card reg-filters mb-3">
+    <div class="card-body">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">From</label>
+                <input type="date" class="form-control form-control-sm" name="from" value="{{ request.args.get('from','') }}">
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">To</label>
+                <input type="date" class="form-control form-control-sm" name="to" value="{{ request.args.get('to','') }}">
+            </div>
+            <div class="col-12 col-md-3">
+                <label class="form-label small mb-1">Search</label>
+                <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.search }}" placeholder="Party, bill, note, reference…">
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">Entry type</label>
+                <select class="form-select form-select-sm" name="type">
+                    <option value="">All types</option>
+                    <option value="canonical" {% if filters.type_filter == 'canonical' %}selected{% endif %}>Canonical money rows</option>
+                    <option value="exceptions" {% if filters.type_filter == 'exceptions' %}selected{% endif %}>Exceptions</option>
+                    <option value="unposted" {% if filters.type_filter == 'unposted' %}selected{% endif %}>Unposted</option>
+                    <option value="orphan" {% if filters.type_filter == 'orphan' %}selected{% endif %}>Orphans</option>
+                    <option value="deleted" {% if filters.type_filter == 'deleted' %}selected{% endif %}>Voided / Deleted</option>
+                    {% for value, label in entry_types %}
+                    <option value="{{ value }}" {% if filters.type_filter == value %}selected{% endif %}>{{ label }} ({{ type_counts[value] }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">Role</label>
+                <select class="form-select form-select-sm" name="role">
+                    <option value="">All roles</option>
+                    {% for value, label in role_labels.items() %}
+                    <option value="{{ value }}" {% if filters.role_filter == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">Status</label>
+                <select class="form-select form-select-sm" name="status">
+                    <option value="">All statuses</option>
+                    {% for value, label in status_labels.items() %}
+                    <option value="{{ value }}" {% if filters.status_filter == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">Account</label>
+                <select class="form-select form-select-sm" name="account_id">
+                    <option value="">All accounts</option>
+                    {% for account in accounts %}
+                    <option value="{{ account.id }}" {% if filters.account_id == account.id %}selected{% endif %}>{{ account.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">Party kind</label>
+                <select class="form-select form-select-sm" name="party_kind">
+                    <option value="">All parties</option>
+                    {% for kind in ['Client','Supplier','Driver','Loan Party','Material','Rental Client','Transporter','Labour','Other'] %}
+                    <option value="{{ kind }}" {% if filters.party_kind == kind %}selected{% endif %}>{{ kind }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">Party name</label>
+                <input type="text" class="form-control form-control-sm" name="party_name" value="{{ filters.party_name }}" placeholder="Contains…">
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">Per page</label>
+                <select class="form-select form-select-sm" name="per_page">
+                    {% for n in [50,100,250,500] %}
+                    <option value="{{ n }}" {% if result.per_page == n %}selected{% endif %}>{{ n }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-12 col-md-4">
+                <div class="form-check form-check-inline">
+                    <input class="form-check-input" type="checkbox" name="include_voided" value="1" id="incVoid" {% if filters.include_voided %}checked{% endif %}>
+                    <label class="form-check-label small" for="incVoid">Include voided / deleted</label>
+                </div>
+                <div class="form-check form-check-inline">
+                    <input class="form-check-input" type="checkbox" name="include_projections" value="1" id="incProj" {% if filters.include_projections %}checked{% endif %}>
+                    <label class="form-check-label small" for="incProj">Include projections</label>
+                </div>
+            </div>
+            <div class="col-12 col-md-2 d-flex gap-2">
+                <button class="btn btn-sm btn-primary flex-fill" type="submit"><i class="bi bi-funnel me-1"></i>Apply</button>
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('accounts.all_entries_register') }}">Reset</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="reg-legend mb-2">
+    <strong>How to read this:</strong>
+    <span class="reg-badge role-source">Source</span> business document ·
+    <span class="reg-badge role-party_subledger">Party subledger</span> client/supplier/driver view ·
+    <span class="reg-badge role-account_posting">Account posting</span> authoritative cash/bank effect ·
+    <span class="reg-badge role-projection">Projection</span> cash-flow/drawer/receivable metadata ·
+    <span class="reg-badge role-exception">Exception</span> unposted or missing-link record ·
+    <span class="reg-badge role-audit_tombstone">Deleted</span> survives only in audit.
+    Posted totals count only AccountTransactions touching cash/bank accounts (internal transfers net to zero).
+    Source money without any account effect is shown as unposted, never silently added to posted cash.
+    Projection rows are never added.
+</div>
+
+<div class="card">
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover reg-table mb-0">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Entry</th>
+                        <th>Party</th>
+                        <th>Account</th>
+                        <th>Method</th>
+                        <th class="text-end">Amount</th>
+                        <th class="text-end">Money In</th>
+                        <th class="text-end">Money Out</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Links / Flags</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for row in rows %}
+                    <tr>
+                        <td style="white-space:nowrap">
+                            {% if row.date %}{{ row.date.strftime('%d/%b/%Y') }}<br><small class="text-muted">{{ row.date.strftime('%H:%M') }}</small>{% else %}<span class="text-muted">—</span>{% endif %}
+                        </td>
+                        <td>
+                            <div class="fw-semibold">{{ row.entry_label }}</div>
+                            <small class="text-muted">{{ row.record_id }}{% if row.reference %} · {{ row.reference }}{% endif %}</small>
+                            {% if row.description %}<div class="reg-note text-muted" title="{{ row.description }}">{{ row.description }}</div>{% endif %}
+                        </td>
+                        <td>
+                            {% if row.party_name %}<div>{{ row.party_name }}</div>{% endif %}
+                            {% if row.party_kind %}<small class="text-muted">{{ row.party_kind }}</small>{% endif %}
+                        </td>
+                        <td>
+                            {% if row.account_name %}
+                                {% if row.account_url %}<a class="reg-link" href="{{ row.account_url }}">{{ row.account_name }}</a>{% else %}{{ row.account_name }}{% endif %}
+                            {% else %}<span class="text-muted">—</span>{% endif %}
+                            {% if row.account_to_name %}<div><small class="text-muted">→ {{ row.account_to_name }}</small></div>{% endif %}
+                        </td>
+                        <td>{{ row.payment_method or '—' }}</td>
+                        <td class="amount">{{ "%.2f"|format(row.amount) }}</td>
+                        <td class="amount text-success">{% if row.money_in %}+{{ "%.2f"|format(row.money_in) }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                        <td class="amount text-danger">{% if row.money_out %}−{{ "%.2f"|format(row.money_out) }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                        <td><span class="reg-badge role-{{ row.role }}">{{ role_labels.get(row.role, row.role) }}</span></td>
+                        <td><span class="reg-badge st-{{ row.status }}">{{ status_labels.get(row.status, row.status) }}</span></td>
+                        <td style="min-width:190px">
+                            {% if row.source_url %}<a class="reg-link small" href="{{ row.source_url }}"><i class="bi bi-box-arrow-up-right"></i> {{ row.linked_source_label or 'Source' }}</a>{% endif %}
+                            {% if row.linked_tx_id and row.role != 'account_posting' %}<div><small class="text-muted">TX #{{ row.linked_tx_id }}</small></div>{% endif %}
+                            {% if row.flags %}{% for flag in row.flags %}<span class="reg-flag">{{ flag }}</span>{% endfor %}{% endif %}
+                            {% if row.exception %}<div class="reg-exception"><i class="bi bi-exclamation-triangle"></i> {{ row.exception }}</div>{% endif %}
+                        </td>
+                    </tr>
+                {% else %}
+                    <tr><td colspan="11" class="text-center text-muted py-5">No entries match these filters.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+{% if result.pages > 1 %}
+<nav class="mt-3 d-flex justify-content-between align-items-center">
+    <small class="text-muted">Showing {{ ((result.page - 1) * result.per_page) + 1 }}–{{ [result.page * result.per_page, result.total]|min }} of {{ result.total }}</small>
+    <ul class="pagination pagination-sm mb-0">
+        <li class="page-item {% if not result.has_prev %}disabled{% endif %}">
+            <a class="page-link" href="{{ page_url(result.page-1) }}">Previous</a>
+        </li>
+        <li class="page-item disabled"><span class="page-link">Page {{ result.page }} / {{ result.pages }}</span></li>
+        <li class="page-item {% if not result.has_next %}disabled{% endif %}">
+            <a class="page-link" href="{{ page_url(result.page+1) }}">Next</a>
+        </li>
+    </ul>
+</nav>
+{% endif %}
+{% endblock %}
