@@ -547,6 +547,8 @@ def _build_client_ledger_rows(client):
     def _financial_row_sort_priority(row):
         desc = (row.get('description') or '').strip().lower()
         row_type = (row.get('type') or '').strip().lower()
+        if 'undelivered balance' in desc or row.get('is_informational'):
+            return 2
         if (
             row_type in {'waive-off', 'waiveoff', 'discount'}
             or 'discount' in desc
