@@ -96,3 +96,66 @@ def test_full_booking_and_pending_amount_include_opening_credit(ledger_desk):
     assert pending.display_amount == 50955
     assert pending.display_status == 'Pending'
     assert b'50,955' in response.data
+
+
+def test_current_payables_matches_rendered_ledger_including_undelivered(ledger_desk):
+    from app.services.financial_ledgers import build_current_payables, build_client_financial_ledger
+    app, web = ledger_desk
+    with app.app_context():
+        client = Client(code='BOOK-001', name='Booking Payable', category='General', opening_balance=100)
+        booking = Booking(client_name=client.name, amount=1000, paid_amount=0,
+                          date_posted=datetime(2026, 2, 1), is_void=False)
+        booking.items = [BookingItem(material_name='Cement', qty=10, price_at_time=100)]
+        db.session.add_all([client, booking])
+        db.session.commit()
+        client_id = client.id
+        report = build_current_payables(client_filter=client.code)
+        row = report['rows'][0]
+        assert row['balance'] == row['outstanding'] == 1100
+        assert row['status'] == 'Outstanding'
+        assert build_client_financial_ledger(client)['closing_balance'] == 1100
+    with _rendered_context(app) as views:
+        assert web.get(f'/ledger/{client_id}').status_code == 200
+    assert views['client_ledger.html']['total_balance'] == 1100
+    with _rendered_context(app) as views:
+        response = web.get('/current_payables?client=BOOK-001')
+    assert response.status_code == 200
+    assert views['unpaid_transactions.html']['rows'][0]['outstanding'] == 1100
+    assert b'1,100.00' in response.data
+    assert b'not a receivable' not in response.data
+
+
+def test_shared_ledger_opening_precedes_backdated_movements():
+    from app.services.financial_ledgers import _sort_rows, _apply_running_balance
+    rows = [
+        {'date': datetime(2026, 1, 1), 'type': 'Payment', 'source_id': 2, 'debit': 0, 'credit': 20},
+        {'date': datetime(2026, 2, 1), 'type': 'OPENING', 'source_id': 1, 'debit': 100, 'credit': 0},
+        {'date': datetime(2026, 1, 2), 'type': 'Booking', 'source_id': 3, 'debit': 50, 'credit': 0},
+    ]
+    _sort_rows(rows)
+    assert [r['type'] for r in rows] == ['OPENING', 'Payment', 'Booking']
+    assert _apply_running_balance(rows) == 130
+    assert [r['balance'] for r in rows] == [100, 80, 130]
+
+
+def test_payables_status_and_exports_follow_ledger_balance(ledger_desk):
+    from app.services.financial_ledgers import build_current_payables
+    app, web = ledger_desk
+    with app.app_context():
+        owing = Client(code='DUE-A', name='Due A', category='General', opening_balance=125)
+        credit = Client(code='DUE-B', name='Due B', category='General', opening_balance=-50)
+        settled = Client(code='DUE-C', name='Due C', category='General', opening_balance=0)
+        db.session.add_all([owing, credit, settled]); db.session.commit()
+        assert [r['client_code'] for r in build_current_payables(client_filter='DUE-', status='outstanding')['rows']] == ['DUE-A']
+        assert [r['client_code'] for r in build_current_payables(client_filter='DUE-', status='credit')['rows']] == ['DUE-B']
+        assert [r['client_code'] for r in build_current_payables(client_filter='DUE-', status='settled')['rows']] == ['DUE-C']
+    api = web.get('/api/current_payables?client=DUE-A').get_json()
+    assert api['rows'][0]['balance'] == api['rows'][0]['outstanding'] == 125
+    detail = web.get(f"/api/current_payables/{api['rows'][0]['client_id']}").get_json()
+    assert detail['closing_balance'] == 125
+    csv_response = web.get('/export_current_payables?client=DUE-A')
+    assert csv_response.status_code == 200 and b'125.00' in csv_response.data
+    credit_page = web.get('/current_payables?client=DUE-B&status=credit')
+    assert b'-50.00' in credit_page.data
+    credit_csv = web.get('/export_current_payables?client=DUE-B&status=credit')
+    assert b'-50.00' in credit_csv.data

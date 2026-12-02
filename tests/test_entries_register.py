@@ -463,3 +463,22 @@ def test_sidebar_exposes_register_to_accounts_users(register_desk):
             nav = build_nav(admin)
         labels = [item['label'] for group in nav['categories'] for item in group['items']]
         assert 'All Entries Register' in labels
+
+
+def test_register_screen_and_export_are_chronological(register_desk):
+    from app.services.entries_register import build_register, build_register_export
+    app, _web = register_desk
+    with app.app_context():
+        client = Client(code='ORDER-REGISTER', name='Order Register', category='General')
+        db.session.add(client)
+        db.session.add_all([
+            Payment(client_name=client.name, amount=5, date_posted=datetime(2026, 2, 3), is_void=False),
+            Payment(client_name=client.name, amount=4, date_posted=datetime(2026, 1, 3), is_void=False),
+        ])
+        db.session.commit()
+        result = build_register(per_page=200)
+        export = build_register_export()
+        for rows in (result['rows'], export):
+            dates = [r.sort_date for r in rows]
+            assert len(dates) >= 2
+            assert dates == sorted(dates)

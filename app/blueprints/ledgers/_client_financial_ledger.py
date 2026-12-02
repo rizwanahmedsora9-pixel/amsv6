@@ -499,7 +499,7 @@ def financial_ledger(client_id):
     # A busy client can own tens of thousands of movements.  Rendering every
     # row (and an edit modal per row) produced a 265 MB page that took 15 s and
     # could exhaust a small server's RAM.  The ledger is therefore paged on the
-    # SERVER, newest first, while every total (opening balance, totals, net
+    # SERVER, oldest movements first, while every total (opening balance, totals, net
     # balance, per-row running balance and material balances) is still computed
     # over the client's complete history — the arithmetic is unchanged, only
     # the number of <tr> rows sent to the browser is bounded.
@@ -1298,9 +1298,12 @@ def financial_ledger(client_id):
     delivered_balance = _money_round(Decimal(str(total_balance)))
 
     # ---- Server-side paging of the rendered rows -------------------------
-    # Newest movement first (the entry the operator almost always wants); the
-    # Opening Balance row is a document line, not a movement, so it stays in the
-    # page only when older rows are still being shown.
+    # The ledger reads like a statement: Opening Balance first, then movements
+    # oldest-to-newest.  ``_finalise_financial_history`` has already produced
+    # that order (and stamped the running balance in the same order), so page
+    # the list directly instead of reversing it for display.  Rows sharing a
+    # timestamp keep their chronological order: Booking -> undelivered note ->
+    # discount / waive-off.
     financial_total_rows = len(financial_history)
     financial_history_all = financial_history
     if per_page == ALL_ROWS:
@@ -1308,19 +1311,10 @@ def financial_ledger(client_id):
         financial_page = 1
         financial_pages = 1
     else:
-        opening_only = [row for row in financial_history if row.get('bill_no') == 'OPENING']
-        movements = [row for row in financial_history if row.get('bill_no') != 'OPENING']
-        # Newest first, but by timestamp block: rows sharing a timestamp keep
-        # their chronological order so a Booking stays above its undelivered
-        # note instead of being flipped underneath it.
-        movements_desc = _newest_first_financial_rows(movements, _parse_dt)
-        financial_pages = max(1, (len(movements_desc) + per_page - 1) // per_page)
+        financial_pages = max(1, (len(financial_history) + per_page - 1) // per_page)
         financial_page = min(page, financial_pages)
         start = (financial_page - 1) * per_page
-        financial_page_rows = movements_desc[start:start + per_page]
-        if financial_page == financial_pages:
-            # last page (i.e. the oldest rows) — keep the opening line visible
-            financial_page_rows = opening_only + financial_page_rows
+        financial_page_rows = financial_history[start:start + per_page]
     financial_history = financial_page_rows
     financial_pagination = {
         'page': financial_page,

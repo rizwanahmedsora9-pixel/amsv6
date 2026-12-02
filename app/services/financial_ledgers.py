@@ -214,6 +214,7 @@ def _sort_rows(rows, *, supplier=False):
         "Booking Cancel": 30,
     }
     rows.sort(key=lambda r: (
+        0 if r.get("type") in {"OPENING", "Opening"} else 1,
         r.get("date") if r.get("date") != datetime.min else datetime.min,
         priorities.get(r.get("type"), 15),
         int(r.get("source_id") or 0),
@@ -1094,7 +1095,6 @@ def _summary_from_ledger(ledger) -> dict:
         "last_transaction_date": ledger["last_transaction_date"],
         "last_payment_date": ledger["last_payment_date"],
         "status": ledger["status"],
-        "ledger": ledger,
     }
 
 
@@ -1372,22 +1372,8 @@ def build_current_payables(
         canonical = canonical_by_name.get(_norm(getattr(client, "name", None)))
         if canonical is not None and canonical.id != client.id:
             continue
-        ledger = _build_client_financial_summary(client, snapshot=snapshot)
+        ledger = build_client_financial_ledger(client, snapshot=snapshot)
         summary = _summary_from_ledger(ledger)
-        # A booking that has not been delivered is a promise, not a receivable.
-        # The client ledger already holds it outside the net balance; Current
-        # Payables (and the dashboard's "Total Outstanding", which reads this
-        # projection) must do the same or the shop is chasing money for goods it
-        # never handed over.  The withheld figure is disclosed, never dropped.
-        commitment = _booking_undelivered_value(getattr(client, "name", ""))
-        if commitment > 0:
-            before = float(summary["outstanding"] or 0)
-            summary["booking_commitment"] = round(commitment, 2)
-            summary["outstanding_before_booking_commitment"] = round(before, 2)
-            summary["outstanding"] = round(max(0.0, before - commitment), 2)
-            summary["balance"] = round(float(summary["balance"] or 0) - commitment, 2)
-        else:
-            summary["booking_commitment"] = 0.0
         if _summary_matches(
             summary,
             client_filter=client_filter,
@@ -1414,7 +1400,6 @@ def build_current_payables(
 
     summaries.sort(key=lambda r: (-float(r["outstanding"] or 0), _norm(r["client_name"]), r["id"]))
     total_outstanding = _float(sum((_decimal(r["outstanding"]) for r in summaries), Decimal("0.00")))
-    total_booking_commitment = _float(sum((_decimal(r.get("booking_commitment") or 0) for r in summaries), Decimal("0.00")))
     total = len(summaries)
     per_page = min(max(int(per_page or 25), 1), 200)
     page = max(int(page or 1), 1)
@@ -1422,13 +1407,10 @@ def build_current_payables(
     page = min(page, pages)
     start = (page - 1) * per_page
     rows = summaries[start:start + per_page]
-    for row in rows:
-        row.pop("ledger", None)
     return {
         "rows": rows,
         "all_rows": summaries,
         "total_outstanding": total_outstanding,
-        "total_booking_commitment": total_booking_commitment,
         "total": total,
         "page": page,
         "per_page": per_page,

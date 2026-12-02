@@ -62,7 +62,7 @@ def pending_bills():
     elif category:
         query = query.join(Client, PendingBill.client_code == Client.code).filter(Client.category == category)
 
-    pagination = query.order_by(PendingBill.entry_seq.desc(), PendingBill.id.desc()).paginate(page=page, per_page=15)
+    pagination = query.order_by(PendingBill.created_at.asc(), PendingBill.entry_seq.asc(), PendingBill.id.asc()).paginate(page=page, per_page=15)
 
     active_clients = Client.query.filter(Client.is_active == True).order_by(Client.name.asc()).all()
     materials = Material.query.order_by(Material.name.asc()).all()
