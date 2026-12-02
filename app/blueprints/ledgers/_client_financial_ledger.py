@@ -77,6 +77,19 @@ def _booking_delivered_split(client):
     return split
 
 
+def _financial_row_sort_priority(row):
+    desc = (row.get('description') or '').strip().lower()
+    row_type = (row.get('type') or '').strip().lower()
+    if (
+        row_type in {'waive-off', 'waiveoff', 'discount'}
+        or 'discount' in desc
+        or 'waive-off' in desc
+        or 'waive off' in desc
+    ):
+        return 1
+    return 0
+
+
 def _finalise_financial_history(financial_history, parse_dt):
     """Order the rows and stamp every row's running balance (full history).
 
@@ -86,7 +99,7 @@ def _finalise_financial_history(financial_history, parse_dt):
     """
     opening_rows = [row for row in financial_history if row.get('bill_no') == 'OPENING']
     other_rows = [row for row in financial_history if row.get('bill_no') != 'OPENING']
-    other_rows.sort(key=lambda r: parse_dt(r.get('date')))
+    other_rows.sort(key=lambda r: (parse_dt(r.get('date')), _financial_row_sort_priority(r)))
     ordered = opening_rows + other_rows
     running_balance = Decimal('0.00')
     for item in ordered:
@@ -939,7 +952,7 @@ def financial_ledger(client_id):
 
     opening_rows = [row for row in financial_history if row.get('bill_no') == 'OPENING']
     other_rows = [row for row in financial_history if row.get('bill_no') != 'OPENING']
-    other_rows.sort(key=lambda r: _parse_dt(r.get('date')))
+    other_rows.sort(key=lambda r: (_parse_dt(r.get('date')), _financial_row_sort_priority(r)))
     financial_history = opening_rows + other_rows
 
     # Initial running balance for baseline financial events (Decimal for accuracy).

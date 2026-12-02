@@ -209,6 +209,7 @@ def _sort_rows(rows, *, supplier=False):
         "Refund": 20,
         "Material Return": 20,
         "Waive-Off": 21,
+        "Discount": 21,
         "Adjustment": 22,
         "Booking Cancel": 30,
     }
