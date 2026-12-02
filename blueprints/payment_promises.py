@@ -1,4 +1,10 @@
-"""Promise tracker only: never records payments or alters account balances."""
+"""Promise tracker only: never records payments or alters account balances.
+
+The party picker (``/api/parties/search``) is read-only: it surfaces each
+supplier/party's running ledger balance so the user can decide before
+promising.  Promises themselves stay unlinked — no FK to any master table —
+so creating/completing a promise never touches a ledger.
+"""
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
@@ -58,6 +64,118 @@ def api_board():
     rows = PaymentPromise.query.options(selectinload(PaymentPromise.events)).order_by(
         PaymentPromise.due_at.asc(), PaymentPromise.id.desc()).all()
     return jsonify(is_admin=admin(), now=now.isoformat(), promises=[serialize(r, now) for r in rows])
+
+
+def _balance_status(balance):
+    """Normalise a signed ledger balance to a display status.
+
+    Positive means the business owes the party (Payable); negative means an
+    advance/credit in the party's favour.
+    """
+    try:
+        value = float(balance or 0)
+    except (TypeError, ValueError):
+        value = 0.0
+    if value > 0.005:
+        return 'Payable'
+    if value < -0.005:
+        return 'Advance'
+    return 'Settled'
+
+
+def _pending_promise_totals(party_type):
+    """Pending promised totals keyed by (type, normalised name).
+
+    Lets the picker warn about an existing pending promise for the same
+    party so a duplicate promise is a conscious choice.
+    """
+    totals = {}
+    rows = (PaymentPromise.query
+            .filter(PaymentPromise.status == 'PENDING',
+                    PaymentPromise.party_type == party_type)
+            .all())
+    for row in rows:
+        key = (row.party_name or '').strip().lower()
+        if not key:
+            continue
+        entry = totals.setdefault(key, {'total': Decimal('0.00'), 'count': 0})
+        entry['total'] += row.amount or Decimal('0.00')
+        entry['count'] += 1
+    return totals
+
+
+@payment_promises_bp.route('/api/parties/search')
+@login_required
+def parties_search():
+    """Searchable party picker with running ledger balances (read-only).
+
+    ``?q=`` filters by name/phone; ``?party_type=Supplier|Party`` scopes the
+    list to the promise Type selector (defaults to Supplier).  Each result
+    carries the authoritative ledger balance plus any pending promised
+    total for that party.  Sorted largest-payable first, then by name.
+    """
+    from models import CashFlowParty, Supplier
+    from app.services.financial_ledgers import (
+        build_party_financial_ledger,
+        build_supplier_payable_overview,
+    )
+
+    party_type = (request.args.get('party_type') or 'Supplier').strip()
+    if party_type not in ('Supplier', 'Party'):
+        party_type = 'Supplier'
+    q = (request.args.get('q') or '').strip()
+    pending = _pending_promise_totals(party_type)
+    results = []
+
+    if party_type == 'Supplier':
+        query = Supplier.query.filter(Supplier.is_active == True)  # noqa: E712
+        if q:
+            query = query.filter(db.or_(
+                Supplier.name.ilike(f'%{q}%'),
+                Supplier.phone.ilike(f'%{q}%'),
+            ))
+        suppliers = query.order_by(Supplier.name.asc(), Supplier.id.asc()).limit(25).all()
+        overview = build_supplier_payable_overview(suppliers) if suppliers else {}
+        for supplier in suppliers:
+            info = overview.get(supplier.id) or {}
+            balance = float(info.get('balance') or 0)
+            pend = pending.get((supplier.name or '').strip().lower(), {'total': Decimal('0.00'), 'count': 0})
+            results.append({
+                'id': supplier.id,
+                'name': supplier.name,
+                'party_type': 'Supplier',
+                'phone': supplier.phone or '',
+                'balance': balance,
+                'status': _balance_status(balance),
+                'pending_promised': float(pend['total']),
+                'pending_count': pend['count'],
+            })
+    else:
+        query = CashFlowParty.query.filter(CashFlowParty.is_active == True)  # noqa: E712
+        if q:
+            query = query.filter(db.or_(
+                CashFlowParty.name.ilike(f'%{q}%'),
+                CashFlowParty.phone.ilike(f'%{q}%'),
+            ))
+        parties = query.order_by(CashFlowParty.name.asc(), CashFlowParty.id.asc()).limit(25).all()
+        for party in parties:
+            ledger = build_party_financial_ledger(party)
+            balance = float(ledger.get('closing_balance') or 0)
+            pend = pending.get((party.name or '').strip().lower(), {'total': Decimal('0.00'), 'count': 0})
+            results.append({
+                'id': party.id,
+                'name': party.name,
+                'party_type': 'Party',
+                'phone': party.phone or '',
+                'role': (getattr(party, 'party_role', None) or 'other').replace('_', ' ').title(),
+                'balance': balance,
+                'status': _balance_status(balance),
+                'pending_promised': float(pend['total']),
+                'pending_count': pend['count'],
+            })
+
+    results.sort(key=lambda r: (-float(r.get('balance') or 0), (r.get('name') or '').lower()))
+    return jsonify(results)
 
 
 @payment_promises_bp.route('/api/alarm_state')
