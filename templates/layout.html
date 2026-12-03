@@ -468,12 +468,22 @@
                          aria-valuemax="100"
                          aria-valuenow="0"></div>
                 </div>
+                <!-- Live byte/step detail for transfers with real progress
+                     (full-DB snapshot import). Hidden for the generic path. -->
+                <div id="taskProgressDetail" class="small text-white-50 mt-2" style="display:none;"></div>
+                <div class="progress mt-2 d-none" style="height: 6px;" id="taskProgressSubWrap">
+                    <div id="taskProgressSubBar" class="progress-bar bg-warning" style="width:0%;"></div>
+                </div>
                 <div id="taskProgressReport" class="mt-3 pt-3 border-top border-secondary" style="display:none;">
                     <div class="fw-bold text-warning mb-2" id="taskProgressReportTitle">Import / export report</div>
                     <div class="small text-white-50 mb-2" id="taskProgressReportSummary"></div>
                     <div id="taskProgressReportBody"></div>
                     <button type="button" class="btn btn-success btn-sm w-100 mt-3 fw-bold" id="taskProgressReportClose">Close & reload</button>
                 </div>
+            </div>
+            <div class="modal-footer border-secondary py-2 d-none" id="taskProgressFooter">
+                <button type="button" class="btn btn-outline-danger btn-sm" id="taskProgressCancel">Cancel</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="taskProgressClose">Close</button>
             </div>
         </div>
     </div>
@@ -676,11 +686,18 @@
     const taskResultHeadline = document.getElementById('taskResultHeadline');
     const taskResultDetails = document.getElementById('taskResultDetails');
     const taskResultReloadBtn = document.getElementById('taskResultReloadBtn');
+    const taskProgressDetail = document.getElementById('taskProgressDetail');
+    const taskProgressSubWrap = document.getElementById('taskProgressSubWrap');
+    const taskProgressSubBar = document.getElementById('taskProgressSubBar');
+    const taskProgressFooter = document.getElementById('taskProgressFooter');
+    const taskProgressCancel = document.getElementById('taskProgressCancel');
+    const taskProgressClose = document.getElementById('taskProgressClose');
     let taskProgressModal = null;
     let taskResultModal = null;
     let taskProgressTimer = null;
     let taskProgressWatchdog = null;
     let taskProgressValue = 0;
+    let taskProgressCancelHandler = null;
 
     // Promote the transaction/reminder dialogs (and their backdrops) onto a
     // dedicated layer ABOVE any in-page Bootstrap modal such as the full-screen
@@ -1264,34 +1281,128 @@ function toggleNavGroup(groupId, btn) {
         if (taskProgressPercent) taskProgressPercent.textContent = v + '%';
         if (typeof text === 'string' && taskProgressText) taskProgressText.textContent = text;
     }
-    function startTaskProgress(title, text) {
+    /* Real-progress helpers ------------------------------------------------
+       Some transfers know their true completion (byte uploads).  They pass
+       {auto:false, watchdogMs:0} so the dialog shows only measured values and
+       is never closed by the generic "request probably hung" watchdog. */
+    function setTaskProgressDetail(html) {
+        if (!taskProgressDetail) return;
+        if (html) {
+            taskProgressDetail.innerHTML = html;
+            taskProgressDetail.style.display = 'block';
+        } else {
+            taskProgressDetail.innerHTML = '';
+            taskProgressDetail.style.display = 'none';
+        }
+    }
+    function setTaskProgressSub(percent) {
+        if (!taskProgressSubWrap || !taskProgressSubBar) return;
+        if (percent === null || percent === undefined) {
+            taskProgressSubWrap.classList.add('d-none');
+            taskProgressSubBar.style.width = '0%';
+            return;
+        }
+        const v = Math.max(0, Math.min(100, percent));
+        taskProgressSubWrap.classList.remove('d-none');
+        taskProgressSubBar.style.width = v + '%';
+    }
+    function setTaskProgressState(kind) {
+        if (!taskProgressBar) return;
+        taskProgressBar.classList.remove('bg-success', 'bg-danger', 'bg-warning');
+        taskProgressBar.classList.toggle('progress-bar-animated', kind !== 'error');
+        taskProgressBar.classList.add(kind === 'error' ? 'bg-danger'
+            : (kind === 'waiting' ? 'bg-warning' : 'bg-success'));
+    }
+    function syncTaskProgressFooter() {
+        if (!taskProgressFooter) return;
+        const cancelShown = taskProgressCancel && !taskProgressCancel.classList.contains('d-none');
+        const closeShown = taskProgressClose && !taskProgressClose.classList.contains('d-none');
+        taskProgressFooter.classList.toggle('d-none', !(cancelShown || closeShown));
+    }
+    function setTaskProgressCancel(handler, label) {
+        if (!taskProgressCancel) return;
+        taskProgressCancelHandler = handler || null;
+        taskProgressCancel.textContent = label || 'Cancel';
+        taskProgressCancel.classList.toggle('d-none', !handler);
+        taskProgressCancel.onclick = function () {
+            if (typeof taskProgressCancelHandler === 'function') taskProgressCancelHandler();
+        };
+        syncTaskProgressFooter();
+    }
+    function setTaskProgressClose(handler, label) {
+        if (!taskProgressClose) return;
+        taskProgressClose.textContent = label || 'Close';
+        taskProgressClose.classList.toggle('d-none', !handler);
+        taskProgressClose.onclick = function () {
+            if (typeof handler === 'function') handler();
+            else closeTaskProgressNow();
+        };
+        syncTaskProgressFooter();
+    }
+    function startTaskProgress(title, text, opts) {
+        opts = opts || {};
         if (typeof hideLoading === 'function') hideLoading();  // one progress state at a time
         const modal = ensureTaskProgressModal();
         if (!modal) return;
         if (taskProgressTitle) taskProgressTitle.textContent = title || 'Processing';
-        setTaskProgress(10, text || 'Please wait...');
-        if (taskProgressTimer) clearInterval(taskProgressTimer);
-        taskProgressTimer = setInterval(() => {
-            if (taskProgressValue < 90) {
-                setTaskProgress(taskProgressValue + 3);
-            }
-        }, 250);
+        const auto = opts.auto !== false;
+        setTaskProgressState(opts.state || 'progress');
+        setTaskProgress(auto ? 10 : 0, text || 'Please wait...');
+        setTaskProgressDetail(null);
+        setTaskProgressSub(null);
+        if (taskProgressFooter) taskProgressFooter.classList.add('d-none');
+        taskProgressCancelHandler = null;
+        if (taskProgressTimer) { clearInterval(taskProgressTimer); taskProgressTimer = null; }
+        if (auto) {
+            taskProgressTimer = setInterval(() => {
+                if (taskProgressValue < 90) {
+                    setTaskProgress(taskProgressValue + 3);
+                }
+            }, 250);
+        }
         // Watchdog: a native POST should unload the page.  If the dialog is still
         // open after this window, the request hung or the page never navigated —
-        // release the UI rather than leaving a permanent overlay.
-        if (taskProgressWatchdog) clearTimeout(taskProgressWatchdog);
-        taskProgressWatchdog = setTimeout(function () {
-            closeTaskProgressNow();
-            hideLoading();
-        }, 45000);
+        // release the UI rather than leaving a permanent overlay.  Transfers with
+        // measured progress disable it (watchdogMs: 0): closing the dialog while
+        // data is still moving is worse than an overlay that waits.
+        if (taskProgressWatchdog) { clearTimeout(taskProgressWatchdog); taskProgressWatchdog = null; }
+        const watchdogMs = (opts.watchdogMs === undefined) ? 45000 : opts.watchdogMs;
+        if (watchdogMs > 0) {
+            taskProgressWatchdog = setTimeout(function () {
+                closeTaskProgressNow();
+                hideLoading();
+            }, watchdogMs);
+        }
         modal.show();
     }
+    // Public hook used by pages that own a transfer (full-DB snapshot import).
+    window.amsTaskProgress = {
+        start: startTaskProgress,
+        set: setTaskProgress,
+        detail: setTaskProgressDetail,
+        sub: setTaskProgressSub,
+        state: setTaskProgressState,
+        cancel: setTaskProgressCancel,
+        closeButton: setTaskProgressClose,
+        finish: function (text) {
+            if (typeof text === 'string' && taskProgressText) taskProgressText.textContent = text;
+            setTaskProgressState('progress');
+            finishTaskProgress();
+        },
+        abort: function () { closeTaskProgressNow(); },
+        isOpen: function () {
+            return !!(taskProgressModalEl && taskProgressModalEl.classList.contains('show'));
+        },
+    };
     function finishTaskProgress() {
         if (taskProgressWatchdog) { clearTimeout(taskProgressWatchdog); taskProgressWatchdog = null; }
         if (taskProgressTimer) {
             clearInterval(taskProgressTimer);
             taskProgressTimer = null;
         }
+        taskProgressCancelHandler = null;
+        if (taskProgressCancel) taskProgressCancel.classList.add('d-none');
+        syncTaskProgressFooter();
         setTaskProgress(100, 'Completed');
         setTimeout(() => {
             if (taskProgressModal) taskProgressModal.hide();
