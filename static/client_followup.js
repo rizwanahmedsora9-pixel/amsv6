@@ -381,18 +381,19 @@
             $('fuSubject').value = '';
             $('fuDetails').value = '';
             $('fuClientInput').value = '';
-            $('fuClientList').style.display = 'none';
+            clientPick = null;
+            setClientMode(clientMode);   // refresh placeholder/hint/list for the mode
             fillQuick('fuFollowUpAt', 60, false);
             bootstrap.Modal.getOrCreateInstance($('fuNewModal')).show();
         });
         $('fuSaveBtn').addEventListener('click', function () {
-            var body = {
-                client_name: $('fuClientInput').value.trim(),
+            var client = clientFieldBody();
+            if (!client.ok) { showFormError('fuNewError', client.error); return; }
+            var body = Object.assign({}, client.body, {
                 subject: $('fuSubject').value.trim(),
                 details: $('fuDetails').value.trim(),
                 follow_up_at: $('fuFollowUpAt').value,
-            };
-            if (!body.client_name) { showFormError('fuNewError', 'Client name is required.'); return; }
+            });
             if (!body.subject) { showFormError('fuNewError', 'What they asked for is required.'); return; }
             if (!body.follow_up_at) { showFormError('fuNewError', 'Pick a follow-up time.'); return; }
             showFormError('fuNewError', '');
@@ -425,52 +426,177 @@
         bootstrap.Modal.getOrCreateInstance($('fuSnoozeModal')).show();
     }
 
-    // ------------------------------------------------- client combo box
-    function wireCombo() {
-        var input = $('fuClientInput');
-        var list = $('fuClientList');
-        var timerId = null;
-        var active = false;
+    // ------------------------------------------------- client entry field
+    // Two modes behind a toggle:
+    //   'list' — searchable LIST-STYLE combo box over the existing clients
+    //            (browse on focus, live filter, ↑↓/Enter keyboard picking);
+    //   'free' — plain text for a brand-new prospect, nothing looked up.
+    var clientMode = 'list';           // remembered across modal opens
+    var clientPick = null;             // {id, code, name} when a row was clicked
+    var comboRows = [];                // last rendered rows (for exact-match pick)
+    var comboActiveIdx = -1;
+    var comboTimer = null;
+    var comboHideTimer = null;
 
-        function hide() { active = false; list.style.display = 'none'; }
+    var CLIENT_HINTS = {
+        list: 'Searchable list — click a client to pick it (↑ ↓ to move, Enter to select).',
+        free: 'Plain text for a new prospect — not linked to any existing client.',
+    };
+    var CLIENT_PLACEHOLDERS = {
+        list: 'Type to search the client list…',
+        free: "Type the new prospect's name…",
+    };
 
-        function show(rows) {
-            if (!rows.length) { hide(); return; }
-            active = true;
-            list.innerHTML = rows.map(function (c) {
-                return '<div class="fu-combo-item" data-name="' + esc(c.name) + '">' +
-                    '<span>' + esc(c.name) + '</span>' +
-                    '<small>' + esc(c.code || '') + '</small></div>';
-            }).join('');
-            list.style.display = 'block';
+    function comboListEl() { return $('fuClientList'); }
+
+    function hideCombo() {
+        var list = comboListEl();
+        if (list) list.style.display = 'none';
+        comboActiveIdx = -1;
+    }
+
+    function setClientMode(mode) {
+        clientMode = (mode === 'free') ? 'free' : 'list';
+        $('fuModeListBtn').classList.toggle('active', clientMode === 'list');
+        $('fuModeFreeBtn').classList.toggle('active', clientMode === 'free');
+        $('fuClientInput').placeholder = CLIENT_PLACEHOLDERS[clientMode];
+        $('fuClientHint').textContent = CLIENT_HINTS[clientMode];
+        if (clientMode === 'free') {
+            clientPick = null;
+            hideCombo();
+        } else {
+            // Back to combo mode → refresh the list so picking is one click away.
+            loadCombo($('fuClientInput').value.trim());
         }
+    }
 
-        input.addEventListener('input', function () {
-            if (timerId) clearTimeout(timerId);
-            var q = this.value.trim();
-            if (!q) { hide(); return; }
-            timerId = setTimeout(function () {
-                api('/client-follow-up/api/clients/search?q=' + encodeURIComponent(q))
-                    .then(function (data) { show(data.clients || []); })
-                    .catch(function () { hide(); });
-            }, 220);
+    function renderCombo(rows) {
+        var list = comboListEl();
+        comboRows = rows || [];
+        comboActiveIdx = -1;
+        if (!comboRows.length) {
+            list.innerHTML = '<div class="fu-combo-empty">No client matches — ' +
+                'switch to “Free text (new prospect)” to use this name.</div>';
+            list.style.display = 'block';
+            return;
+        }
+        list.innerHTML = comboRows.map(function (c, i) {
+            var picked = clientPick && String(clientPick.id) === String(c.id);
+            return '<div class="fu-combo-item' + (picked ? ' fu-combo-picked' : '') +
+                '" data-idx="' + i + '" data-id="' + c.id + '" data-name="' + esc(c.name) +
+                '" data-code="' + esc(c.code || '') + '">' +
+                '<span>' + esc(c.name) + '</span>' +
+                '<small>' + esc(c.code || '') + '</small></div>';
+        }).join('');
+        list.style.display = 'block';
+    }
+
+    function loadCombo(q) {
+        if (clientMode !== 'list') return;
+        if (comboTimer) clearTimeout(comboTimer);
+        comboTimer = setTimeout(function () {
+            api('/client-follow-up/api/clients/search?q=' + encodeURIComponent(q || ''))
+                .then(function (data) { renderCombo(data.clients || []); })
+                .catch(function () { hideCombo(); });
+        }, q ? 200 : 0);
+    }
+
+    function pickComboItem(item) {
+        if (!item) return;
+        var idx = parseInt(item.dataset.idx, 10);
+        clientPick = {
+            id: item.dataset.id,
+            code: item.dataset.code || '',
+            name: item.dataset.name || '',
+        };
+        $('fuClientInput').value = clientPick.name;
+        // Re-render so the chosen row shows the green "picked" state.
+        if (!isNaN(idx) && comboRows[idx]) renderCombo(comboRows);
+        hideCombo();
+    }
+
+    function moveComboActive(delta) {
+        var list = comboListEl();
+        if (!list || list.style.display === 'none' || !comboRows.length) return;
+        comboActiveIdx = (comboActiveIdx + delta + comboRows.length) % comboRows.length;
+        list.querySelectorAll('.fu-combo-item').forEach(function (el, i) {
+            el.classList.toggle('fu-combo-active', i === comboActiveIdx);
+            if (i === comboActiveIdx && el.scrollIntoView) {
+                el.scrollIntoView({ block: 'nearest' });
+            }
         });
+    }
+
+    function wireClientEntry() {
+        var input = $('fuClientInput');
+        var list = comboListEl();
+
+        $('fuModeListBtn').addEventListener('click', function () { setClientMode('list'); });
+        $('fuModeFreeBtn').addEventListener('click', function () { setClientMode('free'); });
+
+        input.addEventListener('focus', function () {
+            if (clientMode !== 'list') return;
+            if (comboHideTimer) { clearTimeout(comboHideTimer); comboHideTimer = null; }
+            loadCombo(input.value.trim());
+        });
+        input.addEventListener('input', function () {
+            if (clientMode !== 'list') return;
+            // Editing invalidates a previous pick (the name no longer matches).
+            if (clientPick && this.value.trim() !== clientPick.name) clientPick = null;
+            loadCombo(this.value.trim());
+        });
+        input.addEventListener('keydown', function (e) {
+            if (clientMode !== 'list') return;
+            var visible = list.style.display !== 'none';
+            if (e.key === 'ArrowDown') { e.preventDefault(); if (!visible) loadCombo(this.value.trim()); else moveComboActive(1); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); if (visible) moveComboActive(-1); }
+            else if (e.key === 'Enter') {
+                if (visible && comboActiveIdx >= 0) {
+                    e.preventDefault();
+                    pickComboItem(list.querySelectorAll('.fu-combo-item')[comboActiveIdx]);
+                }
+            } else if (e.key === 'Escape') { hideCombo(); }
+        });
+        // mousedown (not click) so the input's blur does not close the list first.
         list.addEventListener('mousedown', function (e) {
             var item = e.target.closest('.fu-combo-item');
             if (!item) return;
             e.preventDefault();
-            input.value = item.dataset.name || '';
-            hide();
+            pickComboItem(item);
         });
-        input.addEventListener('blur', function () { setTimeout(hide, 150); });
-        input.addEventListener('focus', function () { if (active) list.style.display = 'block'; });
+        input.addEventListener('blur', function () {
+            comboHideTimer = setTimeout(hideCombo, 160);
+        });
+    }
+
+    /* Resolve the client field for Save.  Returns {ok, body} or {ok:false, error}.
+     * list mode → an exact list match auto-counts as a pick; anything else must
+     *             be picked from the list (or the user switches to free text). */
+    function clientFieldBody() {
+        var raw = $('fuClientInput').value.trim();
+        if (!raw) return { ok: false, error: 'Client name is required.' };
+        if (clientMode === 'free') {
+            return { ok: true, body: { client_name: raw, client_code: '', client_ref_id: null } };
+        }
+        if (clientPick && clientPick.name === raw) {
+            return { ok: true, body: { client_name: raw, client_code: clientPick.code,
+                                       client_ref_id: parseInt(clientPick.id, 10) || null } };
+        }
+        // Graceful fallback: the typed value exactly matches one visible row.
+        var match = comboRows.filter(function (c) { return c.name === raw; })[0];
+        if (match) {
+            return { ok: true, body: { client_name: raw, client_code: match.code || '',
+                                       client_ref_id: match.id } };
+        }
+        return { ok: false, error: 'Click a client from the list to pick it — or switch to ' +
+                 '“Free text (new prospect)” if this name is not in the client list.' };
     }
 
     // ---------------------------------------------------------------- boot
     function boot() {
         bindQuickChips();
         wireEvents();
-        wireCombo();
+        wireClientEntry();
         refresh();
         timer = setInterval(function () {
             if (!document.hidden) refresh();

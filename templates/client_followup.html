@@ -140,12 +140,21 @@
     .fu-chip-snooze { color: #fcd34d; border-color: #92400e; background: #291d09; }
     html[data-theme="light"] .fu-chip-snooze { color: #92400e; background: #fef3c7; border-color: #f59e0b; }
 
-    /* ---------------- Combo (client suggestions; free text allowed) -------- */
+    /* ---------------- Combo (searchable list-style client picker) --------- */
     .fu-combo-wrap { position: relative; }
-    .fu-combo-list { position: absolute; z-index: 1050; left: 0; right: 0; top: 100%; margin-top: 2px; background: var(--fu-combo-bg); border: 1px solid var(--fu-border); border-radius: .5rem; max-height: 220px; overflow-y: auto; display: none; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
-    .fu-combo-item { padding: .45rem .65rem; cursor: pointer; font-size: .86rem; color: var(--fu-text-body); display: flex; justify-content: space-between; gap: .5rem; }
-    .fu-combo-item:hover { background: #2563eb; color: #fff; }
+    .fu-combo-list { position: absolute; z-index: 1050; left: 0; right: 0; top: 100%; margin-top: 2px; background: var(--fu-combo-bg); border: 1px solid var(--fu-border); border-radius: .5rem; max-height: 240px; overflow-y: auto; display: none; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+    .fu-combo-item { padding: .5rem .65rem; cursor: pointer; font-size: .86rem; color: var(--fu-text-body); display: flex; justify-content: space-between; gap: .5rem; border-bottom: 1px solid rgba(120, 140, 170, .15); }
+    .fu-combo-item:last-child { border-bottom: 0; }
+    .fu-combo-item:hover, .fu-combo-item.fu-combo-active { background: #2563eb; color: #fff; }
+    .fu-combo-item.fu-combo-picked { background: #14532d; color: #dcfce7; }
     .fu-combo-item small { opacity: .75; }
+    .fu-combo-empty { padding: .6rem .65rem; font-size: .82rem; color: var(--fu-text-muted); }
+
+    /* -------- Mode toggle: combo list  vs  free text --------------------- */
+    .fu-mode-btn { border: 1px solid var(--fu-border); background: var(--fu-surface-2); color: var(--fu-text-body); font-weight: 600; border-radius: .5rem; padding: .3rem .75rem; font-size: .8rem; }
+    .fu-mode-btn:hover { background: var(--fu-surface-hover); color: var(--fu-text); }
+    .fu-mode-btn.active { background: var(--fu-accent); border-color: var(--fu-accent); color: #111; }
+    .fu-mode-btn.active:hover { background: var(--fu-accent-hover); color: #111; }
 
     .fu-quick { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .4rem; }
     .fu-quick-chip { font-size: .74rem; font-weight: 700; border: 1px solid var(--fu-border); background: var(--fu-surface-2); color: var(--fu-text-body); border-radius: 999px; padding: .12rem .6rem; cursor: pointer; }
@@ -274,13 +283,23 @@
             <div class="modal-body">
                 <div class="mb-3">
                     <label class="form-label">Client <span class="text-danger">*</span></label>
+                    <div class="d-flex flex-wrap gap-2 mb-2" role="group" aria-label="Client entry mode">
+                        <button type="button" class="fu-mode-btn active" id="fuModeListBtn" data-mode="list"
+                                title="Search and pick from the existing client list">
+                            <i class="bi bi-list-ul me-1"></i>Client list
+                        </button>
+                        <button type="button" class="fu-mode-btn" id="fuModeFreeBtn" data-mode="free"
+                                title="Type any name — for a brand-new prospect">
+                            <i class="bi bi-pencil-square me-1"></i>Free text (new prospect)
+                        </button>
+                    </div>
                     <div class="fu-combo-wrap">
                         <input id="fuClientInput" class="form-control" autocomplete="off"
-                               placeholder="Type to search clients — or any new prospect's name…">
+                               placeholder="Type to search the client list…">
                         <div class="fu-combo-list" id="fuClientList"></div>
                     </div>
-                    <div class="text-secondary mt-1" style="font-size:.76rem;">
-                        Suggestions come from the client list; free text is fine for a new prospect.
+                    <div class="text-secondary mt-1" style="font-size:.76rem;" id="fuClientHint">
+                        Searchable list — click a client to pick it (↑ ↓ to move, Enter to select).
                     </div>
                 </div>
                 <div class="mb-3">
