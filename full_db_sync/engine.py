@@ -696,6 +696,17 @@ def import_snapshot(source_path, target_db_path, *, mode: str = "clean_replace",
         # ``PRAGMA foreign_keys`` is a no-op inside a transaction, so
         # it is switched off before the lock is taken.
         tcon.execute("PRAGMA foreign_keys=OFF")
+        # Speed up large imports: fsync per page (synchronous=FULL) is the
+        # dominant cost when copying 100k+ rows. The import is already
+        # all-or-nothing (one transaction + backup before it), so OFF is
+        # safe here and is restored to FULL after COMMIT. Larger cache +
+        # in-memory temp store avoid disk spills during verification.
+        try:
+            tcon.execute("PRAGMA synchronous=OFF")
+            tcon.execute("PRAGMA cache_size=-20000")
+            tcon.execute("PRAGMA temp_store=MEMORY")
+        except sqlite3.OperationalError:
+            pass
         deleted: Dict[str, int] = {}
         inserted: Dict[str, int] = {}
         relaxed_recreated: List[str] = []

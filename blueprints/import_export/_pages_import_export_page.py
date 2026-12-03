@@ -28,7 +28,40 @@ def import_export_page():
     if full_db_report_name and full_db_report_meta and full_db_report_meta.get('name') == full_db_report_name:
         full_db_import_report = full_db_report_meta
     elif full_db_report_name:
+        # Session cookie lost (e.g. user table was replaced and the browser
+        # dropped the cookie, or the flash was consumed by a login bounce).
+        # The report JSON on disk is the source of truth — rebuild the
+        # summary from it so the PASS banner still shows after redirect.
         full_db_import_report = {'name': full_db_report_name, 'created_at': None}
+        try:
+            from pathlib import Path as _P
+            from app.services.import_artifacts import reports_dir as _reports_dir
+            _safe = _P(full_db_report_name).name
+            if _safe == full_db_report_name and _safe.endswith('.json'):
+                _rp = _P(_reports_dir()) / _safe
+                if _rp.exists():
+                    import json as _json
+                    _rep = _json.loads(_rp.read_text(encoding='utf-8'))
+                    full_db_import_report = {
+                        'name': full_db_report_name,
+                        'created_at': _rep.get('imported_at'),
+                        'mode': _rep.get('mode'),
+                        'status': _rep.get('verification'),
+                        'integrity': _rep.get('integrity'),
+                        'fk_violations': _rep.get('fk_violations'),
+                        'rows_deleted': _rep.get('rows_deleted_total'),
+                        'rows_inserted': _rep.get('rows_inserted_total'),
+                        'tables_shared': _rep.get('tables_shared'),
+                        'source_file': _P(str(_rep.get('source_path') or '')).name,
+                        'backup_path': _rep.get('backup_path'),
+                        'count_mismatches': _rep.get('count_mismatches'),
+                        'unique_indexes_lost': [
+                            str(i.get('name')) for i in (_rep.get('unique_indexes_lost') or [])
+                        ],
+                        'unique_indexes_recreated': _rep.get('unique_indexes_recreated') or [],
+                    }
+        except Exception:
+            pass
     else:
         full_db_import_report = None
     tenants = []
