@@ -25,7 +25,9 @@ The whole flow is guarded by the safety toggle FULL_DB_SYNC_ENABLED
 from __future__ import annotations
 
 import json
+import logging
 import os
+import time
 import traceback
 import uuid
 from datetime import datetime
@@ -102,6 +104,89 @@ def _full_db_payload(ok, headline, *, inserted=0, tables=None, table_results=Non
     if extras:
         payload.update(extras)
     return payload
+
+
+# In-process marker for a running full-DB import. The web process handles
+# the upload synchronously, so this is accurate for the single-worker PA
+# deployment; with several workers the disk report below still tells the
+# truth, which is why the status route also reads the newest report file.
+_IMPORT_STATE = {
+    "running": False,
+    "started_at": None,     # monotonic
+    "started_wall": None,   # iso string
+    "source": None,
+    "bytes": 0,
+    "mode": None,
+}
+
+
+def _latest_report_meta():
+    """Newest full-db import report on disk (cheap: one file read)."""
+    try:
+        d = _full_db_report_dir()
+        files = sorted(d.glob("full_db_import_report_*.json"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)
+        if not files:
+            return None
+        newest = files[0]
+        meta = {
+            "name": newest.name,
+            "mtime": int(newest.stat().st_mtime),
+            "status": None,
+            "rows_inserted": None,
+            "rows_deleted": None,
+            "mode": None,
+            "created_at": None,
+        }
+        try:
+            with open(newest, "r", encoding="utf-8") as fh:
+                rep = json.load(fh)
+            meta.update({
+                "status": rep.get("verification"),
+                "rows_inserted": rep.get("rows_inserted_total"),
+                "rows_deleted": rep.get("rows_deleted_total"),
+                "mode": rep.get("mode"),
+                "created_at": rep.get("imported_at"),
+            })
+        except Exception:
+            pass
+        return meta
+    except Exception:
+        return None
+
+
+@import_export_bp.route("/full_db_import_status", methods=["GET"])
+@login_required
+def full_db_import_status():
+    """Progress/result probe for the browser after an upload.
+
+    The POST that performs the import can outlive a proxy read timeout, in
+    which case the browser never sees the flash/redirect. Polling this
+    route tells the UI whether the import is still running and what the
+    newest verified report says, so a completed import is never reported
+    as "nothing happened".
+    """
+    err = _require_admin_root()
+    if err:
+        return jsonify({"ok": False, "error": err[0]}), err[1]
+    since = request.args.get("since", type=float)  # epoch seconds, optional
+    report = _latest_report_meta()
+    running = bool(_IMPORT_STATE["running"])
+    payload = {
+        "ok": True,
+        "running": running,
+        "elapsed": (round(time.monotonic() - _IMPORT_STATE["started_at"], 1)
+                    if running and _IMPORT_STATE["started_at"] else None),
+        "source": _IMPORT_STATE["source"] if running else None,
+        "bytes": _IMPORT_STATE["bytes"] if running else None,
+        "mode": _IMPORT_STATE["mode"] if running else None,
+        "latest_report": report,
+    }
+    if report and since:
+        payload["finished"] = bool(report.get("mtime", 0) >= since and not running)
+    else:
+        payload["finished"] = False
+    return jsonify(payload)
 
 
 def _require_admin_root():
@@ -224,8 +309,34 @@ def full_db_import():
     upload_path = upload_dir / f"full_db_upload_{uuid.uuid4().hex}{Path(file.filename).suffix}"
     file.save(upload_path)
 
+    # Remember who is doing the import BEFORE the engine wipes the `user`
+    # table. clean_replace replaces users with the snapshot's users, so the
+    # current session's user id may not exist afterwards (different machine /
+    # old backup / fresh DB). Without re-binding the session below, the
+    # redirect after import bounces to /login and the success flash is lost
+    # — the classic "file is in server files but no success message" case.
+    _actor_username = getattr(current_user, "username", None)
+
     report_name = None
+    _import_started = time.monotonic()
+    _upload_bytes = 0
     try:
+        try:
+            _upload_bytes = upload_path.stat().st_size
+        except OSError:
+            pass
+        _IMPORT_STATE.update({
+            "running": True,
+            "started_at": _import_started,
+            "started_wall": datetime.now().isoformat(timespec="seconds"),
+            "source": file.filename,
+            "bytes": _upload_bytes,
+            "mode": mode,
+        })
+        logging.getLogger("full_db_import").info(
+            "full_db_import started mode=%s source=%s bytes=%s",
+            mode, file.filename, _upload_bytes,
+        )
         # require_sidecar=False: a browser upload is a single file by nature,
         # so it cannot carry the .report.txt sidecar.  The UI path keeps its
         # own protections (admin-only, engine integrity/FK/parity verification,
@@ -241,6 +352,44 @@ def full_db_import():
             include_users=True,
             require_sidecar=False,
         )
+        # The engine rewrote the SQLite file with raw sqlite3, bypassing the
+        # ORM. Drop the stale SQLAlchemy session so the next query (audit
+        # log, health rebaseline, user re-bind) sees the imported users
+        # instead of the pre-import identity map / open transaction.
+        try:
+            db.session.remove()
+        except Exception:
+            pass
+        # Re-bind the Flask-Login session to the imported user table.
+        # clean_replace deleted the old `user` rows; if the snapshot's admin
+        # has a different id (or the old id now belongs to someone else),
+        # the next GET would fail load_user() and bounce to /login, losing
+        # the success flash. Prefer the same username, else the first
+        # active admin/root in the imported data.
+        _rebound_user = None
+        try:
+            if _actor_username:
+                _rebound_user = db.session.query(User).filter(
+                    User.username == _actor_username
+                ).first()
+            if _rebound_user is None:
+                _rebound_user = db.session.query(User).filter(
+                    User.role.in_(["admin", "root"]),
+                    User.status == "active",
+                ).order_by(User.id).first()
+            if _rebound_user is not None:
+                session["_user_id"] = str(_rebound_user.id)
+                session["_fresh"] = True
+                # Keep the remember-me cookie from pointing at the old id:
+                # Flask-Login checks the session first, so a valid session
+                # id is enough for the redirect; the stale remember cookie
+                # is ignored while the session is valid.
+                try:
+                    db.session.expunge_all()
+                except Exception:
+                    pass
+        except Exception:
+            traceback.print_exc()
         relaxed_lost = report.get("unique_indexes_lost") or []
         relaxed_recreated = report.get("unique_indexes_recreated") or []
         lost_names = [str(i.get("name")) for i in relaxed_lost]
@@ -283,7 +432,7 @@ def full_db_import():
                 pass
         try:
             audit_log(
-                current_user,
+                _rebound_user or current_user,
                 "import.full_db",
                 f"mode={mode} deleted={meta['rows_deleted']} "
                 f"inserted={meta['rows_inserted']} "
@@ -291,6 +440,13 @@ def full_db_import():
             )
         except Exception:
             pass
+        logging.getLogger("full_db_import").info(
+            "full_db_import finished mode=%s source=%s bytes=%s "
+            "deleted=%s inserted=%s verification=%s elapsed=%.1fs",
+            mode, file.filename, _upload_bytes,
+            meta.get("rows_deleted"), meta.get("rows_inserted"),
+            meta.get("status"), time.monotonic() - _import_started,
+        )
 
         if report["verification"] == "PASS" and wants_json:
             # The audit log was already written above (same as the redirect
@@ -393,6 +549,13 @@ def full_db_import():
               f"imported; the previous data was NOT changed. {detail}",
               "danger")
     finally:
+        _IMPORT_STATE.update({
+            "running": False,
+            "started_at": None,
+            "source": None,
+            "bytes": 0,
+            "mode": None,
+        })
         try:
             upload_path.unlink(missing_ok=True)
         except OSError:

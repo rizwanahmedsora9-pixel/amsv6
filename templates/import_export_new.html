@@ -76,12 +76,14 @@
                     <form method="POST"
                           action="{{ url_for('import_export.full_db_import') }}"
                           enctype="multipart/form-data"
-                          class="ui-form d-flex flex-column flex-grow-1">
+                          class="ui-form d-flex flex-column flex-grow-1"
+                          id="fullDbImportForm">
                         <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
                         <div class="ui-field mb-3">
                             <label for="fullDbFile" class="ui-label">Snapshot file (.amsdb / .db)</label>
                             <input id="fullDbFile" type="file" name="file" class="form-control"
                                    accept=".amsdb,.db,.sqlite,.sqlite3" required>
+                            <div class="form-text text-white-50">Max 64 MB. Large files (100k+ rows) can take 1–5 minutes — keep this page open until the success message appears.</div>
                         </div>
                         <div class="ui-field mb-3">
                             <label for="fullDbMode" class="ui-label">Import mode</label>
@@ -96,12 +98,56 @@
                             The old database is saved as a backup first (in <code>instance/migration/</code>) so you can
                             restore it at any time.
                         </div>
-                        <button type="submit" class="btn btn-warning w-100 mt-auto"
-                                onclick="return confirmFullDbImport(this)">
+                        <div class="mb-3 d-none" id="fullDbImportProgress" role="status" aria-live="polite">
+                            <div class="d-flex justify-content-between align-items-baseline gap-2 flex-wrap small mb-1">
+                                <span class="fw-bold" id="fullDbUploadLabel">Uploading…</span>
+                                <span class="text-white-50" id="fullDbUploadDetail">0.00 MB / 0.00 MB (0%)</span>
+                            </div>
+                            <div class="progress" style="height: 16px;" role="progressbar"
+                                 aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100"
+                                 aria-valuenow="0" id="fullDbUploadBarWrap">
+                                <div class="progress-bar bg-warning progress-bar-striped" id="fullDbUploadBar"
+                                     style="width: 0%;">0%</div>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-baseline gap-2 flex-wrap small mt-1">
+                                <span class="text-white-50" id="fullDbUploadMeta">— MB/s · ETA —</span>
+                                <span class="text-white-50" id="fullDbUploadFile"></span>
+                            </div>
+                            <div class="alert alert-info small py-2 mt-2 mb-0 d-none" id="fullDbImportProcessing">
+                                <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
+                                <span id="fullDbProcessingText">Upload complete — server is importing (backup, wipe, copy, verify). Large files can take several minutes. Do not close this page.</span>
+                                <span class="text-white-50" id="fullDbProcessingElapsed"></span>
+                            </div>
+                            <div class="alert alert-danger small py-2 mt-2 mb-0 d-none" id="fullDbImportError" role="alert"></div>
+                            <div class="alert alert-success small py-2 mt-2 mb-0 d-none" id="fullDbImportDone" role="status"></div>
+                            <button type="button" class="btn btn-outline-danger btn-sm w-100 mt-2" id="fullDbImportCancel">
+                                <i class="bi bi-x-circle me-1"></i>Cancel upload
+                            </button>
+                        </div>
+                        <button type="submit" class="btn btn-warning w-100 mt-auto" id="fullDbImportBtn">
                             <i class="bi bi-arrow-repeat me-1"></i><span>Import Full .db Snapshot</span>
                         </button>
                     </form>
 
+                    {% if full_db_import_report and full_db_import_report.status == 'PASS' %}
+                    <div class="alert alert-success mt-3 mb-0" role="status">
+                        <i class="bi bi-check-circle me-1"></i>
+                        <strong>Import succeeded.</strong>
+                        Inserted {{ full_db_import_report.rows_inserted or 0 }} rows
+                        ({{ full_db_import_report.tables_shared or 0 }} tables, mode {{ full_db_import_report.mode or '-' }}).
+                        Integrity ok, {{ full_db_import_report.fk_violations or 0 }} FK violations.
+                        {% if full_db_import_report.backup_path %}
+                        Previous database backup: <code>{{ full_db_import_report.backup_path }}</code>.
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                    {% if full_db_import_report and full_db_import_report.status and full_db_import_report.status != 'PASS' %}
+                    <div class="alert alert-danger mt-3 mb-0" role="alert">
+                        <i class="bi bi-x-circle me-1"></i>
+                        <strong>Import failed — nothing was changed.</strong>
+                        See the JSON report below for details.
+                    </div>
+                    {% endif %}
                     {% if full_db_import_report %}
                     <div class="import-report-summary mt-3 p-3 rounded border">
                         <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
@@ -368,18 +414,370 @@
 </style>
 
 <script>
-function confirmFullDbImport(btn) {
-    const form = btn && btn.form ? btn.form : null;
-    if (!form) return true;
+/* ------------------------------------------------------------------
+   Full-DB import: real upload progress (bytes sent vs file size).
+   The browser fires xhr.upload.onprogress with the exact byte count
+   acknowledged by the server, so the percentage is genuine — no fake
+   animation, no stall at 91%. Once 100% of bytes are sent we switch to
+   an explicit "server is importing" state with a running timer, so a
+   long verify phase never looks like a frozen page.
+   ------------------------------------------------------------------ */
+const FULL_DB_MAX_BYTES = {{ (config.MAX_CONTENT_LENGTH or 0) | int }};
+function fullDbFmtMB(bytes) {
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+}
+function fullDbFmtDuration(seconds) {
+    if (!isFinite(seconds) || seconds < 0) return '—';
+    const s = Math.round(seconds);
+    if (s < 60) return s + 's';
+    const m = Math.floor(s / 60);
+    return m + 'm ' + String(s % 60).padStart(2, '0') + 's';
+}
+function fullDbSetBar(pct, label) {
+    const bar = document.getElementById('fullDbUploadBar');
+    const wrap = document.getElementById('fullDbUploadBarWrap');
+    const clamped = Math.max(0, Math.min(100, pct));
+    if (bar) {
+        bar.style.width = clamped + '%';
+        bar.textContent = clamped.toFixed(clamped >= 99.95 ? 0 : 1) + '%';
+        if (label) bar.className = 'progress-bar ' + label + ' progress-bar-striped';
+    }
+    if (wrap) wrap.setAttribute('aria-valuenow', clamped.toFixed(1));
+}
+
+let fullDbXhr = null;
+let fullDbElapsedTimer = null;
+
+function fullDbResetUi() {
+    ['fullDbImportProcessing', 'fullDbImportError', 'fullDbImportDone'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('d-none');
+    });
+    const cancel = document.getElementById('fullDbImportCancel');
+    if (cancel) cancel.classList.add('d-none');
+    const btn = document.getElementById('fullDbImportBtn');
+    if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i><span>Import Full .db Snapshot</span>';
+    }
+    if (fullDbElapsedTimer) { clearInterval(fullDbElapsedTimer); fullDbElapsedTimer = null; }
+    fullDbXhr = null;
+}
+
+function fullDbShowError(message) {
+    const box = document.getElementById('fullDbImportError');
+    if (box) {
+        box.textContent = message;
+        box.classList.remove('d-none');
+    }
+    const cancel = document.getElementById('fullDbImportCancel');
+    if (cancel) cancel.classList.add('d-none');
+    const btn = document.getElementById('fullDbImportBtn');
+    if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i><span>Retry import</span>';
+    }
+    fullDbSetBar(100, 'bg-danger');
+}
+
+/* The POST that runs the import can outlive a proxy read timeout, so the
+   browser may never receive the response even though the import finished.
+   In that case ask /full_db_import_status until the server reports a new
+   report file, then show the real result instead of leaving the user with
+   a spinner and no answer. */
+const FULL_DB_STATUS_URL = {{ url_for('import_export.full_db_import_status') | tojson }};
+let fullDbWatchTimer = null;
+let fullDbWatchStart = 0;
+
+function fullDbWatchServer(startedAtMs) {
+    const sinceSec = Math.floor((startedAtMs || Date.now()) / 1000);
+    fullDbWatchStart = Date.now();
+    const processing = document.getElementById('fullDbImportProcessing');
+    const text = document.getElementById('fullDbProcessingText');
+    if (processing) processing.classList.remove('d-none');
+    if (text) {
+        text.textContent = 'Lost the connection to the server — checking whether the import finished. ' +
+                           'Large imports keep running on the server even after the browser gives up.';
+    }
+    if (fullDbWatchTimer) clearInterval(fullDbWatchTimer);
+
+    const poll = function () {
+        if (Date.now() - fullDbWatchStart > 20 * 60 * 1000) {
+            clearInterval(fullDbWatchTimer);
+            fullDbWatchTimer = null;
+            fullDbShowError('Still no answer after 20 minutes. The import may have finished — ' +
+                            'reload this page and check the newest report before retrying.');
+            return;
+        }
+        fetch(FULL_DB_STATUS_URL + '?since=' + sinceSec, {
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'fetch' },
+            credentials: 'same-origin'
+        }).then(function (res) {
+            const ct = res.headers.get('content-type') || '';
+            if (ct.indexOf('application/json') === -1) {
+                // Signed out: clean_replace replaced the users table and the
+                // session cookie from the lost response never arrived.
+                clearInterval(fullDbWatchTimer); fullDbWatchTimer = null;
+                fullDbShowError('The import likely completed, but you were signed out because the snapshot ' +
+                                'replaced the users table. Sign in again and open the Import/Export page — ' +
+                                'the result is shown there.');
+                return null;
+            }
+            if (res.status === 401 || res.status === 403) {
+                clearInterval(fullDbWatchTimer); fullDbWatchTimer = null;
+                fullDbShowError('Not signed in / not allowed any more. Reload the page and sign in to ' +
+                                'check the import result.');
+                return null;
+            }
+            if (!res.ok) return null;
+            return res.json();
+        }).then(function (data) {
+            if (!data || data.ok === false) return;
+            if (fullDbWatchTimer === null) return;
+            const rep = data.latest_report;
+            if (text && data.running) {
+                text.textContent = 'Server is still importing' +
+                    (data.elapsed ? ' (' + fullDbFmtDuration(data.elapsed) + ' so far)' : '') +
+                    ' — backup, wipe, copy and verify. Do not close this page.';
+            }
+            const fresh = rep && rep.mtime >= sinceSec;
+            if (fresh && (data.finished || !data.running)) {
+                clearInterval(fullDbWatchTimer); fullDbWatchTimer = null;
+                const done = document.getElementById('fullDbImportDone');
+                if (done) {
+                    done.textContent = rep.status === 'PASS'
+                        ? ('Import succeeded — inserted ' + (rep.rows_inserted || 0) + ' rows (verified).')
+                        : ('Import finished but verification reported ' + (rep.status || 'FAILED') +
+                           ' — nothing was changed.');
+                    done.classList.remove('d-none');
+                }
+                fullDbSetBar(100, rep.status === 'PASS' ? 'bg-success' : 'bg-danger');
+                if (rep.status === 'PASS') {
+                    const target = new URL(window.location.href);
+                    target.searchParams.set('full_db_import_report', rep.name);
+                    setTimeout(function () { window.location.href = target.toString(); }, 1200);
+                } else {
+                    fullDbShowError('Verification failed — the previous data was restored. See the report for details.');
+                }
+                return;
+            }
+            if (!data.running && !fresh && rep === null) {
+                clearInterval(fullDbWatchTimer); fullDbWatchTimer = null;
+                fullDbShowError('No import was started on the server. Nothing was changed — you can retry.');
+            }
+        }).catch(function () { /* transient — keep polling */ });
+    };
+    poll();
+    fullDbWatchTimer = setInterval(poll, 3000);
+}
+
+function confirmFullDbImport() {
+    const form = document.getElementById('fullDbImportForm');
+    if (!form) return false;
+    const fileInput = form.querySelector('input[name="file"]');
+    if (!fileInput || !fileInput.files || !fileInput.files.length) {
+        alert('Choose a snapshot file first.');
+        return false;
+    }
+    const file = fileInput.files[0];
+    if (FULL_DB_MAX_BYTES && file.size > FULL_DB_MAX_BYTES) {
+        alert('File is ' + fullDbFmtMB(file.size) + ' — larger than the ' +
+              fullDbFmtMB(FULL_DB_MAX_BYTES) + ' server limit. ' +
+              'Export a smaller snapshot or ask the admin to raise MAX_UPLOAD_MB on the server.');
+        return false;
+    }
     const mode = form.querySelector('select[name="mode"]');
     if (mode && mode.value === 'clean_replace') {
-        return confirm(
+        if (!confirm(
             'FULL SYNC — the uploaded snapshot will REPLACE existing data, including clients, sales, and users. ' +
             'An automatic backup of the current database is saved before this runs. Continue?'
-        );
+        )) return false;
     }
-    return true;
+
+    fullDbResetUi();
+    const panel = document.getElementById('fullDbImportProgress');
+    if (panel) panel.classList.remove('d-none');
+    const btn = document.getElementById('fullDbImportBtn');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Uploading…';
+    }
+    const fileLabel = document.getElementById('fullDbUploadFile');
+    if (fileLabel) fileLabel.textContent = file.name;
+
+    const total = file.size;
+    const detail = document.getElementById('fullDbUploadDetail');
+    const meta = document.getElementById('fullDbUploadMeta');
+    const label = document.getElementById('fullDbUploadLabel');
+    if (detail) detail.textContent = fullDbFmtMB(0) + ' / ' + fullDbFmtMB(total) + ' (0%)';
+    if (meta) meta.textContent = 'starting…';
+    if (label) label.textContent = 'Uploading snapshot…';
+    fullDbSetBar(0, 'bg-warning');
+
+    const startedAt = Date.now();
+    let lastLoaded = 0;
+    let lastTime = startedAt;
+    let smoothSpeed = 0;   // bytes/second, exponentially smoothed
+    let uploadDone = false;
+
+    const xhr = new XMLHttpRequest();
+    fullDbXhr = xhr;
+    xhr.open('POST', form.getAttribute('action'), true);
+    xhr.setRequestHeader('X-Requested-With', 'fetch');
+    xhr.setRequestHeader('Accept', 'application/json');
+
+    xhr.upload.onprogress = function (ev) {
+        if (!ev.lengthComputable) {
+            if (detail) detail.textContent = fullDbFmtMB(ev.loaded) + ' uploaded…';
+            return;
+        }
+        const now = Date.now();
+        const elapsed = Math.max(1, now - lastTime) / 1000;
+        const instant = Math.max(0, ev.loaded - lastLoaded) / elapsed;
+        smoothSpeed = smoothSpeed ? (smoothSpeed * 0.7 + instant * 0.3) : instant;
+        lastLoaded = ev.loaded;
+        lastTime = now;
+
+        const pct = ev.total ? (ev.loaded / ev.total) * 100 : 0;
+        if (detail) {
+            detail.textContent = fullDbFmtMB(ev.loaded) + ' / ' + fullDbFmtMB(ev.total) +
+                                 ' (' + pct.toFixed(pct >= 99.95 ? 0 : 1) + '%)';
+        }
+        if (meta) {
+            const speedMb = smoothSpeed / (1024 * 1024);
+            const remain = smoothSpeed > 0 ? (ev.total - ev.loaded) / smoothSpeed : Infinity;
+            meta.textContent = speedMb.toFixed(2) + ' MB/s · ' +
+                               (remain !== Infinity ? 'ETA ' + fullDbFmtDuration(remain) : 'ETA —');
+        }
+        fullDbSetBar(pct, 'bg-warning');
+        if (ev.loaded >= ev.total && !uploadDone) {
+            uploadDone = true;
+            if (label) label.textContent = 'Upload complete — server importing…';
+            fullDbSetBar(100, 'bg-warning');
+            if (detail) detail.textContent = fullDbFmtMB(ev.total) + ' / ' + fullDbFmtMB(ev.total) + ' (100%)';
+            if (meta) meta.textContent = 'sent in ' + fullDbFmtDuration((Date.now() - startedAt) / 1000);
+            const processing = document.getElementById('fullDbImportProcessing');
+            if (processing) processing.classList.remove('d-none');
+            if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Importing on server…';
+        }
+    };
+
+    xhr.upload.onload = function () {
+        // Some browsers only report the final progress event here.
+        if (!uploadDone) {
+            uploadDone = true;
+            if (label) label.textContent = 'Upload complete — server importing…';
+            fullDbSetBar(100, 'bg-warning');
+            if (detail && total) detail.textContent = fullDbFmtMB(total) + ' / ' + fullDbFmtMB(total) + ' (100%)';
+            const processing = document.getElementById('fullDbImportProcessing');
+            if (processing) processing.classList.remove('d-none');
+            if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Importing on server…';
+        }
+    };
+
+    // Elapsed timer for the server-side phase (backup + wipe + copy + verify)
+    // so the panel keeps counting instead of looking frozen.
+    const procStarted = { t: null };
+    fullDbElapsedTimer = setInterval(function () {
+        if (!uploadDone) return;
+        if (!procStarted.t) procStarted.t = Date.now();
+        const el = document.getElementById('fullDbProcessingElapsed');
+        if (el) el.textContent = ' (' + fullDbFmtDuration((Date.now() - procStarted.t) / 1000) + ' elapsed)';
+    }, 500);
+
+    const cancelBtn = document.getElementById('fullDbImportCancel');
+    if (cancelBtn) {
+        cancelBtn.classList.remove('d-none');
+        cancelBtn.onclick = function () {
+            if (confirm('Cancel the upload? The import will not run.')) {
+                if (xhr && xhr.readyState !== 4) xhr.abort();
+            }
+        };
+    }
+
+    xhr.onabort = function () {
+        if (fullDbElapsedTimer) { clearInterval(fullDbElapsedTimer); fullDbElapsedTimer = null; }
+        if (label) label.textContent = 'Upload cancelled';
+        fullDbShowError('Upload cancelled — nothing was imported.');
+        if (cancelBtn) cancelBtn.classList.add('d-none');
+    };
+
+    xhr.onerror = function () {
+        if (fullDbElapsedTimer) { clearInterval(fullDbElapsedTimer); fullDbElapsedTimer = null; }
+        fullDbWatchServer(startedAt);
+    };
+
+    xhr.onload = function () {
+        if (fullDbElapsedTimer) { clearInterval(fullDbElapsedTimer); fullDbElapsedTimer = null; }
+        let data = null;
+        try { data = JSON.parse(xhr.responseText); } catch (e) { data = null; }
+        if (xhr.status >= 200 && xhr.status < 300 && data && data.ok) {
+            const done = document.getElementById('fullDbImportDone');
+            if (done) {
+                done.textContent = data.headline || 'Import succeeded.';
+                done.classList.remove('d-none');
+            }
+            fullDbSetBar(100, 'bg-success');
+            if (label) label.textContent = 'Import complete';
+            // Reload the page with the report name so the server-rendered
+            // success card and row totals show up.
+            const target = new URL(window.location.href);
+            if (data.report_name) target.searchParams.set('full_db_import_report', data.report_name);
+            target.hash = '';
+            setTimeout(function () { window.location.href = target.toString(); }, 1200);
+            return;
+        }
+        if (xhr.status === 413) {
+            fullDbShowError('File too large for the server (limit ' + fullDbFmtMB(FULL_DB_MAX_BYTES) + ').');
+            return;
+        }
+        if (data) {
+            fullDbShowError((data.headline || 'Import failed.') +
+                            (data.error_details && data.error_details.length
+                                ? ' — ' + data.error_details.join('; ') : ''));
+            return;
+        }
+        if (xhr.status >= 300 && xhr.status < 400) {
+            window.location.href = xhr.getResponseHeader('Location') || '/import_export/';
+            return;
+        }
+        // 502/504 from a proxy or an HTML body means the view's response
+        // never made it back — the import itself may still be running.
+        // Ask the server rather than guessing.
+        if (uploadDone || xhr.status === 0 || xhr.status >= 500) {
+            fullDbWatchServer(startedAt);
+            return;
+        }
+        fullDbShowError('Server returned ' + xhr.status + '. ' +
+                        'The import may have completed — check the newest report in instance/.tmp/import_reports/.');
+    };
+
+    xhr.send(new FormData(form));
+    return false;
 }
+
+document.addEventListener('DOMContentLoaded', function () {
+    const form = document.getElementById('fullDbImportForm');
+    if (form) {
+        form.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            confirmFullDbImport();
+        });
+    }
+    const fileInput = document.getElementById('fullDbFile');
+    if (fileInput) {
+        fileInput.addEventListener('change', function () {
+            const el = document.getElementById('fullDbUploadFile');
+            if (!el) return;
+            const f = fileInput.files && fileInput.files[0];
+            el.textContent = f ? (f.name + ' · ' + fullDbFmtMB(f.size)) : '';
+        });
+    }
+    // Re-arm the panel when the user navigates back (bfcache).
+    window.addEventListener('pageshow', function (ev) {
+        if (ev.persisted) fullDbResetUi();
+    });
+});
 function confirmOverwrite(btn) {
     const form = btn && btn.form ? btn.form : null;
     if (!form) return true;

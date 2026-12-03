@@ -347,6 +347,20 @@ def register_hooks(app):
         msg = f"Uploaded file is too large. Max allowed size is {max_mb} MB."
         if request.path.startswith('/import_export/master/import/start'):
             return jsonify({'error': msg}), 413
+        # Full-DB import: Flask rejects the request before the view runs, so
+        # no file is saved and no import happens. Redirect to the import
+        # page (not the referrer, which may be missing after a proxy hop)
+        # so the message is actually seen.
+        if request.path.startswith('/import_export/full_db_import'):
+            wants_json = (
+                (request.args.get('format') or request.form.get('format') or '').lower() == 'json'
+                or request.headers.get('X-Requested-With') == 'fetch'
+                or 'application/json' in (request.headers.get('Accept') or '').lower()
+            )
+            if wants_json:
+                return jsonify({'error': msg}), 413
+            flash(msg, 'danger')
+            return redirect(url_for('import_export.import_export_page'))
         flash(msg, 'danger')
         return redirect(request.referrer or url_for('index'))
 
