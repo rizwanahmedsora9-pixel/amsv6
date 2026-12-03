@@ -83,7 +83,12 @@
                             <label for="fullDbFile" class="ui-label">Snapshot file (.amsdb / .db)</label>
                             <input id="fullDbFile" type="file" name="file" class="form-control"
                                    accept=".amsdb,.db,.sqlite,.sqlite3" required>
-                            <div class="form-text text-white-50">Max 64 MB. Large files (100k+ rows) can take 1–5 minutes — keep this page open until the success message appears.</div>
+                            <div class="form-text text-white-50">
+                                Max {{ ((config.MAX_CONTENT_LENGTH or 0) / 1048576) | round(0, 'floor') | int }} MB.
+                                Large files (100k+ rows) can take 1–5 minutes — keep this page open until the success message appears.
+                                On PythonAnywhere the hard upload limit is 100 MB; for anything larger, copy the file with
+                                SFTP and run the server-side import from a Bash console.
+                            </div>
                         </div>
                         <div class="ui-field mb-3">
                             <label for="fullDbMode" class="ui-label">Import mode</label>
