@@ -1,0 +1,366 @@
+{% extends "layout.html" %}
+{% block content %}
+<style>
+    /* =====================================================================
+       Client Follow Up — theme-aware colour system (Dark + Light)
+       Two big cards (Pending / Completed) in the Tasker visual language,
+       plus the full-screen blocking alarm overlay.
+       ===================================================================== */
+    :root {
+        --fu-panel-bg: #151f32;
+        --fu-panel-border: #3b4c68;
+        --fu-surface: #0c1424;
+        --fu-surface-2: #1a263d;
+        --fu-surface-hover: #21304c;
+        --fu-border: #334563;
+        --fu-text: #f8fafc;
+        --fu-text-body: #e2e8f0;
+        --fu-text-muted: #a8b8d0;
+        --fu-accent: #fbbf24;
+        --fu-accent-hover: #fcd34d;
+
+        --fu-pending-border: #f59e0b;
+        --fu-pending-head-bg: #291d09;
+        --fu-pending-head-border: #92400e;
+        --fu-pending-title: #fcd34d;
+        --fu-pending-badge-bg: #d97706;
+
+        --fu-done-border: #22c55e;
+        --fu-done-head-bg: #08271a;
+        --fu-done-head-border: #166534;
+        --fu-done-title: #86efac;
+        --fu-done-badge-bg: #16a34a;
+
+        --fu-combo-bg: #0f172a;
+        --fu-overdue-bg: rgba(220, 38, 38, .16);
+        --fu-overdue-border: #f87171;
+        --fu-overdue-text: #fecaca;
+        --fu-danger: #ff7b82;
+        --fu-stat-total: #f8fafc;
+        --fu-stat-pend: #fbbf24;
+        --fu-stat-done: #4ade80;
+        --fu-stat-over: #ff7b82;
+    }
+    html[data-theme="light"] {
+        --fu-panel-bg: #ffffff;
+        --fu-panel-border: #cbd5e1;
+        --fu-surface: #f1f5f9;
+        --fu-surface-2: #ffffff;
+        --fu-surface-hover: #f8fafc;
+        --fu-border: #cbd5e1;
+        --fu-text: #0f172a;
+        --fu-text-body: #1e293b;
+        --fu-text-muted: #475569;
+        --fu-accent: #b45309;
+        --fu-accent-hover: #92400e;
+
+        --fu-pending-border: #d97706;
+        --fu-pending-head-bg: #fef3c7;
+        --fu-pending-head-border: #f59e0b;
+        --fu-pending-title: #92400e;
+        --fu-pending-badge-bg: #d97706;
+
+        --fu-done-border: #16a34a;
+        --fu-done-head-bg: #dcfce7;
+        --fu-done-head-border: #22c55e;
+        --fu-done-title: #166534;
+        --fu-done-badge-bg: #16a34a;
+
+        --fu-combo-bg: #ffffff;
+        --fu-overdue-bg: rgba(220, 38, 38, .10);
+        --fu-overdue-border: #dc2626;
+        --fu-overdue-text: #991b1b;
+        --fu-danger: #dc2626;
+        --fu-stat-total: #0f172a;
+        --fu-stat-pend: #b45309;
+        --fu-stat-done: #16a34a;
+        --fu-stat-over: #dc2626;
+    }
+
+    .fu-scope { color: var(--fu-text-body); }
+    .fu-scope h3 { color: var(--fu-text); }
+
+    .fu-btn {
+        border: 1px solid var(--fu-border);
+        background: var(--fu-surface-2);
+        color: var(--fu-text-body);
+        font-weight: 600;
+        border-radius: .5rem;
+        padding: .4rem .85rem;
+        font-size: .86rem;
+    }
+    .fu-btn:hover { background: var(--fu-surface-hover); color: var(--fu-text); }
+    .fu-btn-amber { background: #d97706; border-color: #b45309; color: #fff; }
+    .fu-btn-amber:hover { background: #f59e0b; color: #fff; }
+    .fu-btn-green { background: #16a34a; border-color: #15803d; color: #fff; }
+    .fu-btn-green:hover { background: #22c55e; color: #fff; }
+    .fu-btn-red { background: #b91c1c; border-color: #991b1b; color: #fff; }
+    .fu-btn-red:hover { background: #dc2626; color: #fff; }
+    .fu-btn-sm { padding: .22rem .6rem; font-size: .78rem; border-radius: .4rem; }
+
+    .fu-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .6rem; margin-bottom: .9rem; }
+    .fu-stat { background: var(--fu-panel-bg); border: 1px solid var(--fu-panel-border); border-radius: .7rem; padding: .55rem .8rem; }
+    .fu-stat-label { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--fu-text-muted); }
+    .fu-stat-value { font-size: 1.35rem; font-weight: 700; }
+    .fu-stat-total .fu-stat-value { color: var(--fu-stat-total); }
+    .fu-stat-pend .fu-stat-value { color: var(--fu-stat-pend); }
+    .fu-stat-done .fu-stat-value { color: var(--fu-stat-done); }
+    .fu-stat-over .fu-stat-value { color: var(--fu-stat-over); }
+
+    .fu-panel { background: var(--fu-panel-bg); border: 1px solid var(--fu-panel-border); border-radius: .8rem; padding: 1rem; }
+
+    /* ---------------- Two-card board ---------------- */
+    .fu-card { background: var(--fu-surface); border: 1px solid var(--fu-border); border-radius: .8rem; overflow: hidden; height: 100%; display: flex; flex-direction: column; }
+    .fu-card-pending { border-color: var(--fu-pending-border); }
+    .fu-card-completed { border-color: var(--fu-done-border); }
+    .fu-card-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .75rem .9rem; border-bottom: 1px solid var(--fu-border); background: var(--fu-surface-2); }
+    .fu-card-pending .fu-card-head { background: var(--fu-pending-head-bg); border-bottom-color: var(--fu-pending-head-border); }
+    .fu-card-completed .fu-card-head { background: var(--fu-done-head-bg); border-bottom-color: var(--fu-done-head-border); }
+    .fu-card-title { font-weight: 700; font-size: 1rem; }
+    .fu-card-pending .fu-card-title { color: var(--fu-pending-title); }
+    .fu-card-completed .fu-card-title { color: var(--fu-done-title); }
+    .fu-card-sub { font-size: .74rem; color: var(--fu-text-muted); }
+    .fu-card-count { min-width: 2.1rem; height: 2.1rem; padding: 0 .5rem; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; font-size: .95rem; }
+    .fu-card-pending .fu-card-count { background: var(--fu-pending-badge-bg); }
+    .fu-card-completed .fu-card-count { background: var(--fu-done-badge-bg); }
+    .fu-card-body { padding: .6rem; display: flex; flex-direction: column; gap: .55rem; max-height: 62vh; overflow-y: auto; }
+    .fu-card-empty { text-align: center; color: var(--fu-text-muted); font-size: .84rem; padding: 1.6rem .6rem; }
+
+    .fu-row { background: var(--fu-surface-2); border: 1px solid var(--fu-border); border-radius: .65rem; padding: .6rem .7rem; }
+    .fu-row-top { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+    .fu-no { font-size: .72rem; font-weight: 700; color: var(--fu-text-muted); background: var(--fu-surface); border: 1px solid var(--fu-border); border-radius: .35rem; padding: .05rem .35rem; }
+    .fu-client { font-weight: 700; color: var(--fu-text); }
+    .fu-subject { color: var(--fu-text-body); font-size: .88rem; margin-top: .2rem; }
+    .fu-details { color: var(--fu-text-muted); font-size: .78rem; margin-top: .1rem; white-space: pre-wrap; }
+    .fu-when { font-size: .78rem; font-weight: 600; color: var(--fu-text-muted); }
+    .fu-when.fu-over { color: var(--fu-danger); }
+    .fu-row-actions { margin-left: auto; display: flex; gap: .35rem; flex-wrap: wrap; }
+    .fu-row-over { border-color: var(--fu-overdue-border); background: var(--fu-overdue-bg); }
+    .fu-chip { font-size: .7rem; font-weight: 700; border-radius: 999px; padding: .05rem .5rem; border: 1px solid var(--fu-border); color: var(--fu-text-muted); background: var(--fu-surface); }
+    .fu-chip-snooze { color: #fcd34d; border-color: #92400e; background: #291d09; }
+    html[data-theme="light"] .fu-chip-snooze { color: #92400e; background: #fef3c7; border-color: #f59e0b; }
+
+    /* ---------------- Combo (client suggestions; free text allowed) -------- */
+    .fu-combo-wrap { position: relative; }
+    .fu-combo-list { position: absolute; z-index: 1050; left: 0; right: 0; top: 100%; margin-top: 2px; background: var(--fu-combo-bg); border: 1px solid var(--fu-border); border-radius: .5rem; max-height: 220px; overflow-y: auto; display: none; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+    .fu-combo-item { padding: .45rem .65rem; cursor: pointer; font-size: .86rem; color: var(--fu-text-body); display: flex; justify-content: space-between; gap: .5rem; }
+    .fu-combo-item:hover { background: #2563eb; color: #fff; }
+    .fu-combo-item small { opacity: .75; }
+
+    .fu-quick { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .4rem; }
+    .fu-quick-chip { font-size: .74rem; font-weight: 700; border: 1px solid var(--fu-border); background: var(--fu-surface-2); color: var(--fu-text-body); border-radius: 999px; padding: .12rem .6rem; cursor: pointer; }
+    .fu-quick-chip:hover { background: var(--fu-accent); border-color: var(--fu-accent); color: #111; }
+
+    /* ---------------- Modal ---------------- */
+    .fu-modal .modal-content { background: var(--fu-panel-bg); border: 1px solid var(--fu-panel-border); color: var(--fu-text-body); }
+    .fu-modal .modal-title { color: var(--fu-text); }
+    .fu-modal .form-control, .fu-modal .form-select {
+        background: var(--fu-surface); border-color: var(--fu-border); color: var(--fu-text);
+    }
+    .fu-modal .form-control:focus { background: var(--fu-surface); color: var(--fu-text); }
+    .fu-modal .form-label { color: var(--fu-text); font-weight: 600; }
+    .fu-modal .text-danger { color: var(--fu-danger) !important; }
+
+    /* =====================================================================
+       FULL-SCREEN BLOCKING ALARM — no close button, no backdrop dismiss.
+       The page stays locked until every overdue note is snoozed or done.
+       ===================================================================== */
+    #fuBlocker {
+        position: fixed; inset: 0; z-index: 2147483000;
+        display: none; align-items: flex-start; justify-content: center;
+        overflow-y: auto; padding: 4vh 1rem;
+        background: rgba(127, 29, 29, .96);
+        backdrop-filter: blur(2px);
+    }
+    #fuBlocker.fu-on { display: flex; animation: fuFlash 1.2s ease-in-out infinite; }
+    @keyframes fuFlash {
+        0%, 100% { background: rgba(127, 29, 29, .93); }
+        50% { background: rgba(220, 38, 38, .97); }
+    }
+    body.fu-blocked { overflow: hidden; }
+    .fu-blocker-box {
+        width: min(760px, 100%); background: #450a0a; color: #fff;
+        border: 4px solid #fecaca; border-radius: 1rem;
+        padding: 1.2rem 1.3rem; box-shadow: 0 0 60px rgba(255, 255, 255, .25);
+    }
+    .fu-blocker-box h2 { margin: 0 0 .2rem; font-size: 1.45rem; font-weight: 800; letter-spacing: .02em; }
+    .fu-blocker-box .fu-blocker-sub { font-size: .86rem; color: #fecaca; margin-bottom: .9rem; }
+    .fu-blocker-note { background: rgba(0, 0, 0, .35); border: 1px solid #fecaca; border-radius: .7rem; padding: .7rem .8rem; margin-bottom: .6rem; }
+    .fu-blocker-note .fu-bn-title { font-weight: 700; font-size: .95rem; }
+    .fu-blocker-note .fu-bn-meta { font-size: .8rem; color: #fecaca; margin-top: .15rem; }
+    .fu-blocker-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .55rem; align-items: center; }
+    .fu-blocker-actions .form-control { background: #1f0505; border-color: #fecaca; color: #fff; max-width: 13.5rem; }
+    .fu-blocker-actions .fu-quick-chip { background: #7f1d1d; border-color: #fecaca; color: #fff; }
+    .fu-blocker-actions .fu-quick-chip:hover { background: #fecaca; color: #7f1d1d; }
+    #fuSoundBtn { margin-top: .5rem; }
+    .fu-siren-on { background: #fff !important; color: #b91c1c !important; border-color: #fff !important; }
+</style>
+
+<div class="fu-scope">
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+    <div>
+        <h3 class="mb-1 fw-bold"><i class="bi bi-journal-check me-2"></i>Client Follow Up</h3>
+        <div class="text-secondary" style="font-size:.84rem;">
+            Private notes — a client visited and asked for something. Set the follow-up time,
+            snooze to reschedule, mark done. Overdue notes raise a blocking alarm.
+        </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <button id="fuTestSirenBtn" class="fu-btn" title="Unlock and test the alarm siren">
+            <i class="bi bi-volume-up-fill me-1"></i> Test siren
+        </button>
+        <button id="fuNewBtn" class="fu-btn fu-btn-amber">
+            <i class="bi bi-plus-lg me-1"></i> New Note
+        </button>
+    </div>
+</div>
+
+<div class="fu-stats">
+    <div class="fu-stat fu-stat-total"><div class="fu-stat-label">Total</div><div class="fu-stat-value" id="fucTotal">0</div></div>
+    <div class="fu-stat fu-stat-pend"><div class="fu-stat-label">Pending</div><div class="fu-stat-value" id="fucPending">0</div></div>
+    <div class="fu-stat fu-stat-done"><div class="fu-stat-label">Completed</div><div class="fu-stat-value" id="fucDone">0</div></div>
+    <div class="fu-stat fu-stat-over"><div class="fu-stat-label">Overdue (alarm)</div><div class="fu-stat-value" id="fucOverdue">0</div></div>
+</div>
+
+<div class="fu-panel">
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <input id="fuSearch" class="form-control" style="max-width:280px;"
+               placeholder="Search note no / client / subject…">
+    </div>
+
+    <div class="row g-3">
+        <!-- ---------------- PENDING ---------------- -->
+        <div class="col-12 col-lg-6">
+            <div class="fu-card fu-card-pending">
+                <div class="fu-card-head">
+                    <div>
+                        <div class="fu-card-title"><i class="bi bi-hourglass-split me-2"></i>Pending</div>
+                        <div class="fu-card-sub" id="fuPendingSub">Open follow-up notes.</div>
+                    </div>
+                    <span class="fu-card-count" id="fuPendingCount">0</span>
+                </div>
+                <div class="fu-card-body" id="fuPendingBody">
+                    <div class="fu-card-empty">Loading…</div>
+                </div>
+            </div>
+        </div>
+        <!-- ---------------- COMPLETED ---------------- -->
+        <div class="col-12 col-lg-6">
+            <div class="fu-card fu-card-completed">
+                <div class="fu-card-head">
+                    <div>
+                        <div class="fu-card-title"><i class="bi bi-check2-circle me-2"></i>Completed</div>
+                        <div class="fu-card-sub" id="fuDoneSub">Follow-ups marked done.</div>
+                    </div>
+                    <span class="fu-card-count" id="fuDoneCount">0</span>
+                </div>
+                <div class="fu-card-body" id="fuDoneBody">
+                    <div class="fu-card-empty">Loading…</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+</div>
+
+<!-- ===================== New Note modal ===================== -->
+<div class="modal fade fu-modal" id="fuNewModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-plus-circle me-2"></i>New Follow-Up Note</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label">Client <span class="text-danger">*</span></label>
+                    <div class="fu-combo-wrap">
+                        <input id="fuClientInput" class="form-control" autocomplete="off"
+                               placeholder="Type to search clients — or any new prospect's name…">
+                        <div class="fu-combo-list" id="fuClientList"></div>
+                    </div>
+                    <div class="text-secondary mt-1" style="font-size:.76rem;">
+                        Suggestions come from the client list; free text is fine for a new prospect.
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">What did they ask for? <span class="text-danger">*</span></label>
+                    <input id="fuSubject" class="form-control" maxlength="300"
+                           placeholder="e.g. 200 bags cement delivery on Friday">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Details</label>
+                    <textarea id="fuDetails" class="form-control" rows="2" maxlength="1000"
+                              placeholder="Optional detail — rate, quantity, when they will come back…"></textarea>
+                </div>
+                <label class="form-label">Follow-up time <span class="text-danger">*</span></label>
+                <input type="datetime-local" id="fuFollowUpAt" class="form-control">
+                <div class="fu-quick">
+                    <span class="fu-quick-chip" data-target="fuFollowUpAt" data-min="15">+15m</span>
+                    <span class="fu-quick-chip" data-target="fuFollowUpAt" data-min="60">+1h</span>
+                    <span class="fu-quick-chip" data-target="fuFollowUpAt" data-min="180">+3h</span>
+                    <span class="fu-quick-chip" data-target="fuFollowUpAt" data-tomorrow="1">Tomorrow 9:00</span>
+                </div>
+                <div id="fuNewError" class="text-danger mt-2" style="font-size:.82rem; display:none;"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="fu-btn" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="fu-btn fu-btn-amber" id="fuSaveBtn">
+                    <i class="bi bi-check-lg me-1"></i> Save Note
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ===================== Snooze modal (from the cards) ===================== -->
+<div class="modal fade fu-modal" id="fuSnoozeModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-alarm me-2"></i>Snooze — reschedule</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-2" style="font-size:.88rem;">
+                    <span class="fu-no" id="fuSnoozeNo">FU-0000</span>
+                    <strong id="fuSnoozeClient" class="fu-client ms-1"></strong>
+                    <div id="fuSnoozeSubject" class="fu-subject"></div>
+                </div>
+                <label class="form-label">New follow-up time <span class="text-danger">*</span></label>
+                <input type="datetime-local" id="fuSnoozeAt" class="form-control">
+                <div class="fu-quick">
+                    <span class="fu-quick-chip" data-target="fuSnoozeAt" data-min="15">+15m</span>
+                    <span class="fu-quick-chip" data-target="fuSnoozeAt" data-min="60">+1h</span>
+                    <span class="fu-quick-chip" data-target="fuSnoozeAt" data-min="180">+3h</span>
+                    <span class="fu-quick-chip" data-target="fuSnoozeAt" data-tomorrow="1">Tomorrow 9:00</span>
+                </div>
+                <div id="fuSnoozeError" class="text-danger mt-2" style="font-size:.82rem; display:none;"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="fu-btn" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="fu-btn fu-btn-amber" id="fuSnoozeSaveBtn">
+                    <i class="bi bi-alarm me-1"></i> Snooze
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ============ FULL-SCREEN BLOCKING ALARM (no dismiss) ============ -->
+<div id="fuBlocker" role="alertdialog" aria-modal="true" aria-labelledby="fuBlockerTitle">
+    <div class="fu-blocker-box">
+        <h2 id="fuBlockerTitle"><i class="bi bi-exclamation-octagon-fill me-2"></i>FOLLOW-UP ALARM</h2>
+        <div class="fu-blocker-sub">
+            Follow-up time(s) missed. This page stays locked — snooze to a new time
+            or mark done to continue.
+        </div>
+        <div id="fuBlockerList"></div>
+        <button type="button" class="fu-btn fu-blocker-sound" id="fuSoundBtn" style="display:none;">
+            <i class="bi bi-volume-mute-fill me-1"></i> Enable siren
+        </button>
+    </div>
+</div>
+
+<script src="{{ url_for('static', filename='client_followup.js') }}?v=1"></script>
+{% endblock %}

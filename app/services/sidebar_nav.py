@@ -27,6 +27,22 @@ from flask_login import current_user
 
 from models import SidebarCategory, SidebarItem, db
 
+from .followup_access import is_followup_user
+
+
+def _current_is_followup() -> bool:
+    """Whether the signed-in request user may see Client Follow Up.
+
+    Fail-closed outside a request context (sidebar settings metadata must
+    never leak the private option to somebody who is not allowlisted).
+    """
+    if not has_request_context():
+        return False
+    try:
+        return bool(is_followup_user(current_user))
+    except Exception:
+        return False
+
 log = logging.getLogger(__name__)
 
 PERMISSION_CALL = Callable[[Callable[[str], bool], object], bool]
@@ -145,6 +161,21 @@ SIDEBAR_LINKS: Tuple[NavLink, ...] = (
         perm=lambda can, user: True,
         default_category=None,
         description="Isolated supplier and party payment promise tracker with overdue alarms.",
+    ),
+    # ---- Client Follow Up (STRICTLY private — allowlisted user only) -----
+    NavLink(
+        key="client_followup",
+        label="Client Follow Up",
+        icon="bi-journal-check",
+        endpoint="client_followup.board",
+        fallback_url="/client-follow-up",
+        exact=("/client-follow-up",),
+        prefix=("/client-follow-up",),
+        # Only the allowlisted user (Adnan Ahmed — see followup_access.py)
+        # ever sees this link; the page and every API return 403 for others.
+        perm=lambda can, user: is_followup_user(user),
+        default_category=None,
+        description="Private client follow-up notes: visit notes with a follow-up time, snooze to reschedule, mark done.",
     ),
     # ---- Inventory ------------------------------------------------------
     NavLink(
@@ -651,10 +682,20 @@ def effective_layout() -> Dict[str, object]:
         }
         # On an existing customised layout, introduce this option immediately
         # after Tasker; subsequent custom placement remains entirely user-owned.
+        # Client Follow Up is pinned directly below Payment Promises (falling
+        # back to the Tasker anchor when an old snapshot has no promises row).
         tasker_index = next((i for i, row in enumerate(items) if row["key"] == "tasker"), None)
+        anchor_index = None
         if link.key == "payment_promises" and tasker_index is not None:
-            item["category"] = items[tasker_index]["category"]
-            items.insert(tasker_index + 1, item)
+            anchor_index = tasker_index
+        elif link.key == "client_followup":
+            promises_index = next(
+                (i for i, row in enumerate(items) if row["key"] == "payment_promises"), None
+            )
+            anchor_index = promises_index if promises_index is not None else tasker_index
+        if anchor_index is not None:
+            item["category"] = items[anchor_index]["category"]
+            items.insert(anchor_index + 1, item)
         else:
             items.append(item)
     return {"customized": True, "categories": categories, "items": items}
@@ -848,8 +889,13 @@ def save_layout(payload: Dict[str, object]) -> Dict[str, object]:
         )
     # Any registry option the snapshot forgot is remembered as hidden, so a
     # client that posts a partial list can never make options vanish silently.
+    # Client Follow Up is exempt: it is NEVER force-hidden — absence means
+    # "default placement" (effective_layout re-inserts it directly below
+    # Payment Promises) and its visibility is decided solely by the perm gate.
     for link in SIDEBAR_LINKS:
         if link.key in seen_items:
+            continue
+        if link.key == "client_followup":
             continue
         item_rows.append(
             {
@@ -898,7 +944,12 @@ def reset_layout() -> Dict[str, object]:
 
 
 def available_links() -> List[Dict[str, object]]:
-    """Every option the sidebar can show, with its registry metadata."""
+    """Every option the sidebar can show, with its registry metadata.
+
+    The private Client Follow Up option is excluded unless the signed-in
+    user is allowlisted — nobody else even learns it exists.
+    """
+    allow_private = _current_is_followup()
     return [
         {
             "key": link.key,
@@ -909,12 +960,18 @@ def available_links() -> List[Dict[str, object]]:
             "description": link.description,
         }
         for link in SIDEBAR_LINKS
+        if allow_private or link.key != "client_followup"
     ]
 
 
 def layout_payload() -> Dict[str, object]:
-    """Layout snapshot in exactly the shape :func:`save_layout` accepts."""
+    """Layout snapshot in exactly the shape :func:`save_layout` accepts.
+
+    The private Client Follow Up row is omitted for non-allowlisted users so
+    the Sidebar Settings page never receives it.
+    """
     layout = effective_layout()
+    allow_private = _current_is_followup()
     return {
         "categories": [
             {
@@ -934,5 +991,6 @@ def layout_payload() -> Dict[str, object]:
                 "icon": i["icon"],
             }
             for i in layout.get("items") or []
+            if allow_private or i["key"] != "client_followup"
         ],
     }
