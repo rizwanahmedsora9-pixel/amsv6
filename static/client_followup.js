@@ -1,21 +1,36 @@
 /* Client Follow Up — board JS (private page; only the allowlisted user
  * ever reaches it — the server returns 403 for everyone else).
  *
- * Two big cards (Pending / Completed), New Note + Snooze modals, and the
- * FULL-SCREEN blocking alarm: while any note is overdue the overlay covers
- * the whole page with a looping siren and cannot be dismissed until each
- * overdue note is snoozed to a future time or marked done.
+ * Isolated tabs (Clients, Contractors, New Clients, plus custom tabs created
+ * from the same page).  Each tab has its own counters, search filter, two big
+ * cards (Pending / Completed), default name-entry mode (list vs free text),
+ * and FULL-SCREEN blocking alarm + looping siren for overdue notes in that tab.
  */
 (function () {
     'use strict';
 
     var POLL_MS = 10000;
+    var LS_TAB_KEY = 'ams_fu_active_tab_id';
     var timer = null;
     var pollInFlight = false;
-    var state = { pending: [], done: [], overdue: [], counts: {}, now: null };
-    var searchTerm = '';
+    var requestSeq = 0;
+
+    var activeTabId = null;
+    var activeTabSlug = null;
+    var state = { active_tab: null, tabs: [], pending: [], done: [], overdue: [], counts: {}, now: null };
+    var searchByTab = {};
+    var modeByTab = {};
+
+    var createTargetTabId = null;
     var snoozeTargetId = null;
+    var snoozeTargetTabId = null;
+    var tabEditId = null;
+    var tabModalMode = 'free';
+    var deleteTargetTab = null;
+    var deleteRequiresForce = false;
+
     var alarmTimer = null;
+    var blockerKey = '';
 
     function $(id) { return document.getElementById(id); }
 
@@ -47,6 +62,86 @@
             target = new Date(now.getTime() + minutes * 60000);
         }
         el.value = toLocalInput(target);
+    }
+
+    // --------------------------------------------------- active tab storage
+    function readStoredTabId() {
+        try {
+            var raw = window.localStorage.getItem(LS_TAB_KEY);
+            var n = parseInt(raw || '', 10);
+            return (n && n > 0) ? n : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeStoredTabId(id) {
+        try {
+            if (id && id > 0) window.localStorage.setItem(LS_TAB_KEY, String(id));
+            else window.localStorage.removeItem(LS_TAB_KEY);
+        } catch (e) { /* ignore storage restrictions */ }
+    }
+
+    function readInitialTabFromUrl() {
+        try {
+            var params = new URLSearchParams(window.location.search || '');
+            var rawId = params.get('tab_id');
+            if (rawId && /^\d+$/.test(rawId.trim())) {
+                var parsed = parseInt(rawId.trim(), 10);
+                if (parsed > 0) {
+                    activeTabId = parsed;
+                    activeTabSlug = null;
+                    return;
+                }
+            }
+            var rawSlug = (params.get('tab') || '').trim();
+            if (rawSlug) {
+                activeTabSlug = rawSlug;
+                activeTabId = null;
+                return;
+            }
+        } catch (e) { /* ignore */ }
+        activeTabId = readStoredTabId();
+        activeTabSlug = null;
+    }
+
+    function syncUrlToTab(tab) {
+        if (!tab) return;
+        writeStoredTabId(tab.id);
+        try {
+            var url = new URL(window.location.href);
+            url.searchParams.delete('tab_id');
+            if (tab.slug) url.searchParams.set('tab', tab.slug);
+            else url.searchParams.delete('tab');
+            window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+        } catch (e) { /* ignore */ }
+    }
+
+    function currentTab() {
+        if (state.active_tab) return state.active_tab;
+        var tabs = state.tabs || [];
+        if (activeTabId != null) {
+            var hit = tabs.filter(function (t) { return String(t.id) === String(activeTabId); })[0];
+            if (hit) return hit;
+        }
+        return tabs[0] || null;
+    }
+
+    function currentSearchTerm() {
+        var key = activeTabId != null ? String(activeTabId) : '_';
+        return (searchByTab[key] || '').trim().toLowerCase();
+    }
+
+    function syncSearchInputToTab() {
+        var el = $('fuSearch');
+        if (!el) return;
+        var key = activeTabId != null ? String(activeTabId) : '_';
+        var raw = searchByTab[key] || '';
+        if (el.value !== raw) el.value = raw;
+        var tab = currentTab();
+        el.placeholder = tab
+            ? ('Search inside ' + tab.name + '…')
+            : 'Search note no / name / subject…';
     }
 
     // ---------------------------------------------------------------- sound
@@ -100,30 +195,47 @@
         return $('fuBlocker') && $('fuBlocker').classList.contains('fu-on');
     }
 
-    var blockerIds = '';
-
     function renderBlocker() {
         var box = $('fuBlocker');
         var list = $('fuBlockerList');
         if (!box || !list) return;
         var overdue = state.overdue || [];
         if (!overdue.length) {
-            blockerIds = '';
+            blockerKey = '';
             box.classList.remove('fu-on');
             document.body.classList.remove('fu-blocked');
             alarmStop();
             return;
         }
-        // Same overdue set as before → keep the DOM (a poll must not wipe a
-        // time the user is typing into an inline snooze picker).
-        var ids = overdue.map(function (n) { return n.id; }).join(',');
-        if (box.classList.contains('fu-on') && ids === blockerIds && list.children.length) {
+        var tab = currentTab();
+        var tabBadge = $('fuBlockerTab');
+        if (tabBadge) {
+            if (tab && tab.name) {
+                tabBadge.textContent = tab.name;
+                tabBadge.style.display = '';
+            } else {
+                tabBadge.style.display = 'none';
+            }
+        }
+        var sub = $('fuBlockerSub');
+        if (sub) {
+            sub.textContent = tab
+                ? ('Follow-up time(s) missed in "' + tab.name +
+                   '". Snooze to a new time or mark done to unlock this tab.')
+                : 'Follow-up time(s) missed. Snooze to a new time or mark done to continue.';
+        }
+
+        // Same tab + overdue set → keep the DOM (a poll must not wipe a time
+        // the user is typing into an inline snooze picker).
+        var key = (tab ? tab.id : '') + ':' + overdue.map(function (n) { return n.id; }).join(',');
+        if (box.classList.contains('fu-on') && key === blockerKey && list.children.length) {
             return;
         }
-        blockerIds = ids;
+        blockerKey = key;
         list.innerHTML = overdue.map(function (n) {
+            var tid = n.tab_id != null ? n.tab_id : (tab ? tab.id : '');
             return '' +
-                '<div class="fu-blocker-note" data-id="' + n.id + '">' +
+                '<div class="fu-blocker-note" data-id="' + n.id + '" data-tab-id="' + esc(tid) + '">' +
                   '<div class="fu-bn-title">' + esc(n.note_no) + ' — ' + esc(n.client_name) + '</div>' +
                   '<div class="fu-bn-meta">' + esc(n.subject) + ' · due ' + esc(fmtWhen(n.follow_up_at)) + '</div>' +
                   '<div class="fu-blocker-actions">' +
@@ -132,9 +244,9 @@
                     '<span class="fu-quick-chip" data-bn-min="60" data-id="' + n.id + '">+1h</span>' +
                     '<span class="fu-quick-chip" data-bn-min="180" data-id="' + n.id + '">+3h</span>' +
                     '<span class="fu-quick-chip" data-bn-tomorrow="1" data-id="' + n.id + '">Tomorrow 9:00</span>' +
-                    '<button type="button" class="fu-btn fu-btn-amber fu-btn-sm fu-bn-snooze" data-id="' + n.id + '">' +
+                    '<button type="button" class="fu-btn fu-btn-amber fu-btn-sm fu-bn-snooze" data-id="' + n.id + '" data-tab-id="' + esc(tid) + '">' +
                       '<i class="bi bi-alarm me-1"></i>Snooze</button>' +
-                    '<button type="button" class="fu-btn fu-btn-green fu-btn-sm fu-bn-done" data-id="' + n.id + '">' +
+                    '<button type="button" class="fu-btn fu-btn-green fu-btn-sm fu-bn-done" data-id="' + n.id + '" data-tab-id="' + esc(tid) + '">' +
                       '<i class="bi bi-check2-circle me-1"></i>Mark Done</button>' +
                   '</div>' +
                 '</div>';
@@ -151,10 +263,66 @@
     }, true);
 
     // ------------------------------------------------------------- render
+    function renderTabs() {
+        var bar = $('fuTabBar');
+        if (!bar) return;
+        var tabs = state.tabs || [];
+        var active = currentTab();
+        if (!tabs.length) {
+            bar.innerHTML = '<span style="font-size:.82rem; color:var(--fu-text-muted); padding:.3rem .4rem;">No tabs.</span>';
+            return;
+        }
+        bar.innerHTML = tabs.map(function (t) {
+            var isActive = active && String(t.id) === String(active.id);
+            var counts = t.counts || {};
+            var pend = counts.pending || 0;
+            var over = counts.overdue || 0;
+            var pendCls = pend > 0 ? 'fu-tab-count has-pending' : 'fu-tab-count';
+            var overBadge = over > 0
+                ? '<span class="fu-tab-over" title="' + over + ' overdue alarm(s) in ' + esc(t.name) + '">' +
+                    '<i class="bi bi-bell-fill"></i>' + over + '</span>'
+                : '';
+            return '' +
+                '<button type="button" role="tab" id="fu-tab-' + t.id + '"' +
+                  ' class="fu-tab' + (isActive ? ' active' : '') + '"' +
+                  ' aria-selected="' + (isActive ? 'true' : 'false') + '"' +
+                  ' data-tab-id="' + t.id + '" title="' + esc(t.name) + ' (' + pend + ' pending, ' + (counts.done || 0) + ' done)">' +
+                  '<span class="fu-tab-label">' + esc(t.name) + '</span>' +
+                  '<span class="' + pendCls + '" title="' + pend + ' pending">' + pend + '</span>' +
+                  overBadge +
+                '</button>';
+        }).join('');
+
+        var panel = $('fuTabPanel');
+        if (panel && active) panel.setAttribute('aria-labelledby', 'fu-tab-' + active.id);
+
+        var badge = $('fuActiveTabLabel');
+        if (badge) {
+            var span = badge.querySelector('span');
+            if (span) span.textContent = active ? active.name : '—';
+        }
+        var editBtn = $('fuEditTabBtn');
+        if (editBtn) editBtn.disabled = !active;
+        var delBtn = $('fuDeleteTabBtn');
+        if (delBtn) {
+            var onlyOne = tabs.length <= 1;
+            delBtn.disabled = !active || onlyOne;
+            delBtn.title = onlyOne
+                ? 'Cannot delete the last remaining tab'
+                : ('Delete the "' + (active ? active.name : '') + '" tab');
+        }
+        var newBtn = $('fuNewBtn');
+        if (newBtn) {
+            newBtn.disabled = !active;
+            newBtn.title = active ? ('Add a new note in ' + active.name) : 'New Note';
+        }
+    }
+
     function matches(n) {
-        if (!searchTerm) return true;
+        var term = currentSearchTerm();
+        if (!term) return true;
         var hay = [n.note_no, n.client_name, n.subject, n.details].join(' ').toLowerCase();
-        return hay.indexOf(searchTerm) !== -1;
+        return hay.indexOf(term) !== -1;
     }
 
     function pendingRow(n) {
@@ -203,6 +371,12 @@
     }
 
     function render() {
+        renderTabs();
+        syncSearchInputToTab();
+
+        var tab = currentTab();
+        var tabLabel = tab ? tab.name : 'this tab';
+        var term = currentSearchTerm();
         var pending = (state.pending || []).filter(matches);
         var done = (state.done || []).filter(matches);
         var c = state.counts || {};
@@ -216,14 +390,20 @@
         $('fuDoneCount').textContent = c.done || 0;
         $('fuPendingBody').innerHTML = pending.length
             ? pending.map(pendingRow).join('')
-            : '<div class="fu-card-empty">No pending follow-ups.</div>';
+            : ('<div class="fu-card-empty">' +
+               (term ? ('No pending notes match in ' + esc(tabLabel) + '.')
+                     : ('No pending follow-ups in ' + esc(tabLabel) + '.')) +
+               '</div>');
         $('fuDoneBody').innerHTML = done.length
             ? done.map(doneRow).join('')
-            : '<div class="fu-card-empty">Nothing completed yet.</div>';
+            : ('<div class="fu-card-empty">' +
+               (term ? ('No completed notes match in ' + esc(tabLabel) + '.')
+                     : ('Nothing completed yet in ' + esc(tabLabel) + '.')) +
+               '</div>');
         $('fuPendingSub').textContent = (c.overdue || 0) > 0
-            ? (c.overdue + ' overdue — alarm active.')
-            : 'Open follow-up notes.';
-        $('fuDoneSub').textContent = 'Follow-ups marked done.';
+            ? (c.overdue + ' overdue in ' + tabLabel + ' — alarm active.')
+            : ('Open follow-up notes in ' + tabLabel + '.');
+        $('fuDoneSub').textContent = 'Completed follow-ups in ' + tabLabel + '.';
 
         renderBlocker();
     }
@@ -232,7 +412,12 @@
         return fetch(url, Object.assign({ credentials: 'same-origin' }, opts || {}))
             .then(function (r) {
                 return r.json().catch(function () { return {}; }).then(function (data) {
-                    if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+                    if (!r.ok) {
+                        var err = new Error(data.error || ('HTTP ' + r.status));
+                        err.status = r.status;
+                        err.data = data;
+                        throw err;
+                    }
                     return data;
                 });
             });
@@ -245,14 +430,75 @@
         el.style.display = message ? '' : 'none';
     }
 
-    function refresh() {
-        if (pollInFlight) return;
+    function boardUrl() {
+        if (activeTabId != null) {
+            return '/client-follow-up/api/board?tab_id=' + encodeURIComponent(activeTabId);
+        }
+        if (activeTabSlug) {
+            return '/client-follow-up/api/board?tab=' + encodeURIComponent(activeTabSlug);
+        }
+        return '/client-follow-up/api/board';
+    }
+
+    function refresh(force) {
+        if (pollInFlight && !force) return;
         pollInFlight = true;
-        api('/client-follow-up/api/board').then(function (data) {
+        var seq = ++requestSeq;
+        var hadExplicit = (activeTabId != null || !!activeTabSlug);
+
+        api(boardUrl()).then(function (data) {
+            if (seq !== requestSeq) return;
             state = data;
+            if (data.active_tab) {
+                activeTabId = data.active_tab.id;
+                activeTabSlug = data.active_tab.slug || null;
+                syncUrlToTab(data.active_tab);
+            }
             render();
-        }).catch(function () { /* transient — next poll retries */ })
-          .then(function () { pollInFlight = false; });
+        }).catch(function (err) {
+            if (seq !== requestSeq) return;
+            // If a bookmarked/stored tab was deleted elsewhere, fall back to default tab.
+            if (err && err.status === 404 && hadExplicit) {
+                activeTabId = null;
+                activeTabSlug = null;
+                writeStoredTabId(null);
+                pollInFlight = false;
+                refresh(true);
+            }
+            /* otherwise transient — next poll retries */
+        }).then(function () {
+            if (seq === requestSeq) pollInFlight = false;
+        });
+    }
+
+    function switchTab(tabId) {
+        var id = parseInt(tabId, 10);
+        if (!id || id <= 0) return;
+        if (activeTabId === id && state.active_tab && state.active_tab.id === id) return;
+        activeTabId = id;
+        activeTabSlug = null;
+        var match = (state.tabs || []).filter(function (t) { return t.id === id; })[0];
+        if (match) {
+            state.active_tab = match;
+            state.counts = match.counts || { pending: 0, done: 0, overdue: 0, total: 0 };
+            syncUrlToTab(match);
+        } else {
+            state.counts = { pending: 0, done: 0, overdue: 0, total: 0 };
+        }
+        state.pending = [];
+        state.done = [];
+        state.overdue = [];
+        renderTabs();
+        syncSearchInputToTab();
+        $('fucTotal').textContent = state.counts.total || 0;
+        $('fucPending').textContent = state.counts.pending || 0;
+        $('fucDone').textContent = state.counts.done || 0;
+        $('fucOverdue').textContent = state.counts.overdue || 0;
+        $('fuPendingCount').textContent = state.counts.pending || 0;
+        $('fuDoneCount').textContent = state.counts.done || 0;
+        $('fuPendingBody').innerHTML = '<div class="fu-card-empty">Loading…</div>';
+        $('fuDoneBody').innerHTML = '<div class="fu-card-empty">Loading…</div>';
+        refresh(true);
     }
 
     // ------------------------------------------------------------ actions
@@ -267,7 +513,7 @@
     function act(url, body, errEl) {
         if (errEl) showFormError(errEl, '');
         return post(url, body).then(function () {
-            refresh();
+            refresh(true);
             return true;
         }).catch(function (e) {
             if (errEl) showFormError(errEl, e.message || 'Failed.');
@@ -276,17 +522,156 @@
         });
     }
 
-    function snoozeNote(id, timeValue, errEl) {
+    function withTab(body, explicitTabId) {
+        var tid = explicitTabId != null && explicitTabId !== ''
+            ? parseInt(explicitTabId, 10)
+            : activeTabId;
+        if (tid && tid > 0) return Object.assign({}, body || {}, { tab_id: tid });
+        return Object.assign({}, body || {});
+    }
+
+    function snoozeNote(id, timeValue, errEl, tabId) {
         if (!timeValue) {
             if (errEl) showFormError(errEl, 'Pick a new follow-up time.');
+            else window.alert('Pick a new follow-up time.');
             return Promise.resolve(false);
         }
         return act('/client-follow-up/api/notes/' + id + '/snooze',
-                   { follow_up_at: timeValue }, errEl);
+                   withTab({ follow_up_at: timeValue }, tabId), errEl);
     }
 
-    function doneNote(id) {
-        return act('/client-follow-up/api/notes/' + id + '/done', {});
+    function doneNote(id, tabId) {
+        return act('/client-follow-up/api/notes/' + id + '/done',
+                   withTab({}, tabId));
+    }
+
+    // --------------------------------------------------------- tab modals
+    function setTabModalMode(mode) {
+        tabModalMode = (mode === 'list') ? 'list' : 'free';
+        $('fuTabModeFreeBtn').classList.toggle('active', tabModalMode === 'free');
+        $('fuTabModeListBtn').classList.toggle('active', tabModalMode === 'list');
+    }
+
+    function openNewTabModal() {
+        tabEditId = null;
+        $('fuTabModalTitle').innerHTML = '<i class="bi bi-folder-plus me-2"></i>New Tab';
+        $('fuTabSaveBtn').innerHTML = '<i class="bi bi-check-lg me-1"></i> Create Tab';
+        $('fuTabName').value = '';
+        setTabModalMode('free');
+        showFormError('fuTabError', '');
+        bootstrap.Modal.getOrCreateInstance($('fuTabModal')).show();
+    }
+
+    function openEditTabModal() {
+        var tab = currentTab();
+        if (!tab) return;
+        tabEditId = tab.id;
+        $('fuTabModalTitle').innerHTML = '<i class="bi bi-pencil me-2"></i>Rename / Edit Tab';
+        $('fuTabSaveBtn').innerHTML = '<i class="bi bi-check-lg me-1"></i> Save Changes';
+        $('fuTabName').value = tab.name || '';
+        setTabModalMode(tab.entry_mode || 'free');
+        showFormError('fuTabError', '');
+        bootstrap.Modal.getOrCreateInstance($('fuTabModal')).show();
+    }
+
+    function saveTabModal() {
+        var name = $('fuTabName').value.replace(/\s+/g, ' ').trim();
+        if (!name) {
+            showFormError('fuTabError', 'Tab name is required.');
+            $('fuTabName').focus();
+            return;
+        }
+        var btn = $('fuTabSaveBtn');
+        btn.disabled = true;
+        showFormError('fuTabError', '');
+
+        var isEdit = tabEditId != null;
+        var url = isEdit
+            ? ('/client-follow-up/api/tabs/' + tabEditId + '/update')
+            : '/client-follow-up/api/tabs';
+        post(url, { name: name, entry_mode: tabModalMode }).then(function (data) {
+            bootstrap.Modal.getOrCreateInstance($('fuTabModal')).hide();
+            var saved = data.tab;
+            if (saved) {
+                if (isEdit) {
+                    // Apply the newly saved default mode on this tab.
+                    delete modeByTab[String(saved.id)];
+                } else {
+                    searchByTab[String(saved.id)] = '';
+                }
+                activeTabId = saved.id;
+                activeTabSlug = saved.slug || null;
+                syncUrlToTab(saved);
+            }
+            if (data.tabs) state.tabs = data.tabs;
+            refresh(true);
+        }).catch(function (e) {
+            showFormError('fuTabError', e.message || 'Failed to save tab.');
+        }).then(function () {
+            btn.disabled = false;
+        });
+    }
+
+    function renderDeleteTabWarning(tab, overrideTotal) {
+        var c = (tab && tab.counts) ? tab.counts : {};
+        var total = overrideTotal != null ? overrideTotal : (c.total || 0);
+        var msg = $('fuDeleteTabMsg');
+        var btn = $('fuDeleteTabConfirmBtn');
+        deleteRequiresForce = total > 0;
+
+        if (total <= 0) {
+            msg.className = 'mb-1';
+            msg.textContent = 'This tab is empty. Deleting it will not affect any other tab.';
+            btn.innerHTML = '<i class="bi bi-trash3 me-1"></i> Delete Tab';
+        } else {
+            msg.className = 'fu-warn-box mb-1';
+            var detail = (overrideTotal == null)
+                ? ((c.pending || 0) + ' pending and ' + (c.done || 0) + ' completed note(s) (' + total + ' total)')
+                : (total + ' note(s)');
+            msg.textContent = 'This tab has ' + detail + '. Deleting it will permanently remove ONLY the notes inside "' +
+                tab.name + '". All other tabs will stay completely untouched.';
+            btn.innerHTML = '<i class="bi bi-trash3 me-1"></i> Delete Tab & ' + total + ' Note' + (total === 1 ? '' : 's');
+        }
+    }
+
+    function openDeleteTabModal() {
+        var tab = currentTab();
+        if (!tab || (state.tabs || []).length <= 1) return;
+        deleteTargetTab = tab;
+        $('fuDeleteTabName').textContent = tab.name;
+        showFormError('fuDeleteTabError', '');
+        renderDeleteTabWarning(tab, null);
+        bootstrap.Modal.getOrCreateInstance($('fuDeleteTabModal')).show();
+    }
+
+    function confirmDeleteTab() {
+        if (!deleteTargetTab) return;
+        var target = deleteTargetTab;
+        var btn = $('fuDeleteTabConfirmBtn');
+        btn.disabled = true;
+        showFormError('fuDeleteTabError', '');
+
+        post('/client-follow-up/api/tabs/' + target.id + '/delete', {
+            force: deleteRequiresForce === true,
+        }).then(function (data) {
+            bootstrap.Modal.getOrCreateInstance($('fuDeleteTabModal')).hide();
+            delete searchByTab[String(target.id)];
+            delete modeByTab[String(target.id)];
+            deleteTargetTab = null;
+            if (data.tabs) state.tabs = data.tabs;
+            activeTabId = data.fallback_tab_id || null;
+            activeTabSlug = null;
+            refresh(true);
+        }).catch(function (e) {
+            if (e && e.data && e.data.requires_force && e.data.note_count > 0) {
+                renderDeleteTabWarning(target, e.data.note_count);
+                showFormError('fuDeleteTabError', 'New notes were found in this tab — click again to permanently delete them.');
+            } else {
+                showFormError('fuDeleteTabError', e.message || 'Failed to delete tab.');
+            }
+        }).then(function () {
+            btn.disabled = false;
+        });
     }
 
     // ------------------------------------------------------------ wiring
@@ -301,13 +686,39 @@
     }
 
     function wireEvents() {
-        // Card actions (delegated)
+        // Tab bar click (delegated)
+        $('fuTabBar').addEventListener('click', function (e) {
+            var tabBtn = e.target.closest('.fu-tab[data-tab-id]');
+            if (!tabBtn) return;
+            switchTab(tabBtn.dataset.tabId);
+        });
+        $('fuNewTabBtn').addEventListener('click', openNewTabModal);
+        $('fuEditTabBtn').addEventListener('click', openEditTabModal);
+        $('fuDeleteTabBtn').addEventListener('click', openDeleteTabModal);
+
+        // Tab Create / Edit modal
+        $('fuTabModeFreeBtn').addEventListener('click', function () { setTabModalMode('free'); });
+        $('fuTabModeListBtn').addEventListener('click', function () { setTabModalMode('list'); });
+        $('fuTabSaveBtn').addEventListener('click', saveTabModal);
+        $('fuTabName').addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') { e.preventDefault(); saveTabModal(); }
+        });
+        $('fuTabModal').addEventListener('shown.bs.modal', function () {
+            var input = $('fuTabName');
+            input.focus();
+            if (tabEditId != null && input.select) input.select();
+        });
+
+        // Delete Tab modal
+        $('fuDeleteTabConfirmBtn').addEventListener('click', confirmDeleteTab);
+
+        // Card actions (delegated — always scoped to activeTabId)
         $('fuPendingBody').addEventListener('click', function (e) {
             var btn = e.target.closest('button');
             if (!btn) return;
             var id = btn.dataset.id;
             if (btn.classList.contains('fu-act-done')) {
-                doneNote(id);
+                doneNote(id, activeTabId);
             } else if (btn.classList.contains('fu-act-snooze')) {
                 openSnooze(id);
             }
@@ -317,10 +728,10 @@
             if (!btn) return;
             var id = btn.dataset.id;
             if (btn.classList.contains('fu-act-reopen')) {
-                act('/client-follow-up/api/notes/' + id + '/reopen', {});
+                act('/client-follow-up/api/notes/' + id + '/reopen', withTab({}, activeTabId));
             } else if (btn.classList.contains('fu-act-delete')) {
                 if (window.confirm('Permanently delete this note?')) {
-                    act('/client-follow-up/api/notes/' + id + '/delete', {});
+                    act('/client-follow-up/api/notes/' + id + '/delete', withTab({}, activeTabId));
                 }
             }
         });
@@ -344,11 +755,12 @@
             }
             var btn = e.target.closest('button');
             if (!btn) return;
+            var noteTabId = btn.dataset.tabId || activeTabId;
             if (btn.classList.contains('fu-bn-snooze')) {
                 var t = document.querySelector('.fu-bn-time[data-id="' + btn.dataset.id + '"]');
-                snoozeNote(btn.dataset.id, t ? t.value : '');
+                snoozeNote(btn.dataset.id, t ? t.value : '', null, noteTabId);
             } else if (btn.classList.contains('fu-bn-done')) {
-                doneNote(btn.dataset.id);
+                doneNote(btn.dataset.id, noteTabId);
             }
         });
         $('fuSoundBtn').addEventListener('click', function () {
@@ -369,47 +781,67 @@
             });
         });
 
-        // Search
+        // Search (isolated per tab)
         $('fuSearch').addEventListener('input', function () {
-            searchTerm = this.value.trim().toLowerCase();
+            var key = activeTabId != null ? String(activeTabId) : '_';
+            searchByTab[key] = this.value;
             render();
         });
 
-        // New Note modal
+        // New Note modal (scoped to the active tab when opened)
         $('fuNewBtn').addEventListener('click', function () {
+            var tab = currentTab();
+            if (!tab) return;
+            createTargetTabId = tab.id;
+            $('fuNewTabBadge').textContent = tab.name;
+            var lbl = $('fuClientFieldLabel');
+            if (lbl) {
+                var labelText = (tab.slug === 'clients') ? 'Client' : 'Name / Client';
+                lbl.innerHTML = esc(labelText) + ' <span class="text-danger">*</span>';
+            }
             showFormError('fuNewError', '');
             $('fuSubject').value = '';
             $('fuDetails').value = '';
             $('fuClientInput').value = '';
             clientPick = null;
-            setClientMode(clientMode);   // refresh placeholder/hint/list for the mode
+            var preferredMode = modeByTab[String(tab.id)] || tab.entry_mode || 'list';
+            setClientMode(preferredMode, false);
             fillQuick('fuFollowUpAt', 60, false);
             bootstrap.Modal.getOrCreateInstance($('fuNewModal')).show();
         });
         $('fuSaveBtn').addEventListener('click', function () {
             var client = clientFieldBody();
             if (!client.ok) { showFormError('fuNewError', client.error); return; }
-            var body = Object.assign({}, client.body, {
+            var body = withTab(Object.assign({}, client.body, {
                 subject: $('fuSubject').value.trim(),
                 details: $('fuDetails').value.trim(),
                 follow_up_at: $('fuFollowUpAt').value,
-            });
+            }), createTargetTabId);
             if (!body.subject) { showFormError('fuNewError', 'What they asked for is required.'); return; }
             if (!body.follow_up_at) { showFormError('fuNewError', 'Pick a follow-up time.'); return; }
+            var btn = $('fuSaveBtn');
+            btn.disabled = true;
             showFormError('fuNewError', '');
             post('/client-follow-up/api/notes', body).then(function () {
-                bootstrap.Modal.getInstance($('fuNewModal')).hide();
-                refresh();
+                bootstrap.Modal.getOrCreateInstance($('fuNewModal')).hide();
+                refresh(true);
             }).catch(function (e) {
                 showFormError('fuNewError', e.message || 'Failed to save.');
+            }).then(function () {
+                btn.disabled = false;
             });
         });
 
         // Snooze modal
         $('fuSnoozeSaveBtn').addEventListener('click', function () {
-            snoozeNote(snoozeTargetId, $('fuSnoozeAt').value, 'fuSnoozeError')
+            var btn = $('fuSnoozeSaveBtn');
+            btn.disabled = true;
+            snoozeNote(snoozeTargetId, $('fuSnoozeAt').value, 'fuSnoozeError', snoozeTargetTabId)
                 .then(function (ok) {
-                    if (ok) bootstrap.Modal.getInstance($('fuSnoozeModal')).hide();
+                    if (ok) bootstrap.Modal.getOrCreateInstance($('fuSnoozeModal')).hide();
+                })
+                .then(function () {
+                    btn.disabled = false;
                 });
         });
     }
@@ -417,21 +849,29 @@
     function openSnooze(id) {
         var n = (state.pending || []).filter(function (x) { return String(x.id) === String(id); })[0];
         if (!n) return;
+        var tab = currentTab();
         snoozeTargetId = id;
+        snoozeTargetTabId = n.tab_id != null ? n.tab_id : (tab ? tab.id : activeTabId);
         $('fuSnoozeNo').textContent = n.note_no;
         $('fuSnoozeClient').textContent = n.client_name;
         $('fuSnoozeSubject').textContent = n.subject;
+        var badge = $('fuSnoozeTabBadge');
+        if (badge) {
+            var label = n.tab_name || (tab ? tab.name : '');
+            badge.textContent = label;
+            badge.style.display = label ? '' : 'none';
+        }
         showFormError('fuSnoozeError', '');
         fillQuick('fuSnoozeAt', 60, false);
         bootstrap.Modal.getOrCreateInstance($('fuSnoozeModal')).show();
     }
 
     // ------------------------------------------------- client entry field
-    // Two modes behind a toggle:
+    // Two modes behind a toggle (remembered independently per tab):
     //   'list' — searchable LIST-STYLE combo box over the existing clients
     //            (browse on focus, live filter, ↑↓/Enter keyboard picking);
-    //   'free' — plain text for a brand-new prospect, nothing looked up.
-    var clientMode = 'list';           // remembered across modal opens
+    //   'free' — plain text for a brand-new prospect / contractor / custom entry.
+    var clientMode = 'list';
     var clientPick = null;             // {id, code, name} when a row was clicked
     var comboRows = [];                // last rendered rows (for exact-match pick)
     var comboActiveIdx = -1;
@@ -440,11 +880,11 @@
 
     var CLIENT_HINTS = {
         list: 'Searchable list — click a client to pick it (↑ ↓ to move, Enter to select).',
-        free: 'Plain text for a new prospect — not linked to any existing client.',
+        free: 'Plain text — not linked to any existing client master record.',
     };
     var CLIENT_PLACEHOLDERS = {
         list: 'Type to search the client list…',
-        free: "Type the new prospect's name…",
+        free: 'Type the name (contractor, new client, prospect)…',
     };
 
     function comboListEl() { return $('fuClientList'); }
@@ -455,8 +895,11 @@
         comboActiveIdx = -1;
     }
 
-    function setClientMode(mode) {
+    function setClientMode(mode, remember) {
         clientMode = (mode === 'free') ? 'free' : 'list';
+        if (remember !== false && createTargetTabId != null) {
+            modeByTab[String(createTargetTabId)] = clientMode;
+        }
         $('fuModeListBtn').classList.toggle('active', clientMode === 'list');
         $('fuModeFreeBtn').classList.toggle('active', clientMode === 'free');
         $('fuClientInput').placeholder = CLIENT_PLACEHOLDERS[clientMode];
@@ -496,7 +939,9 @@
         if (comboTimer) clearTimeout(comboTimer);
         comboTimer = setTimeout(function () {
             api('/client-follow-up/api/clients/search?q=' + encodeURIComponent(q || ''))
-                .then(function (data) { renderCombo(data.clients || []); })
+                .then(function (data) {
+                    if (clientMode === 'list') renderCombo(data.clients || []);
+                })
                 .catch(function () { hideCombo(); });
         }, q ? 200 : 0);
     }
@@ -510,7 +955,6 @@
             name: item.dataset.name || '',
         };
         $('fuClientInput').value = clientPick.name;
-        // Re-render so the chosen row shows the green "picked" state.
         if (!isNaN(idx) && comboRows[idx]) renderCombo(comboRows);
         hideCombo();
     }
@@ -531,8 +975,8 @@
         var input = $('fuClientInput');
         var list = comboListEl();
 
-        $('fuModeListBtn').addEventListener('click', function () { setClientMode('list'); });
-        $('fuModeFreeBtn').addEventListener('click', function () { setClientMode('free'); });
+        $('fuModeListBtn').addEventListener('click', function () { setClientMode('list', true); });
+        $('fuModeFreeBtn').addEventListener('click', function () { setClientMode('free', true); });
 
         input.addEventListener('focus', function () {
             if (clientMode !== 'list') return;
@@ -541,7 +985,6 @@
         });
         input.addEventListener('input', function () {
             if (clientMode !== 'list') return;
-            // Editing invalidates a previous pick (the name no longer matches).
             if (clientPick && this.value.trim() !== clientPick.name) clientPick = null;
             loadCombo(this.value.trim());
         });
@@ -574,7 +1017,7 @@
      *             be picked from the list (or the user switches to free text). */
     function clientFieldBody() {
         var raw = $('fuClientInput').value.trim();
-        if (!raw) return { ok: false, error: 'Client name is required.' };
+        if (!raw) return { ok: false, error: 'Name is required.' };
         if (clientMode === 'free') {
             return { ok: true, body: { client_name: raw, client_code: '', client_ref_id: null } };
         }
@@ -582,7 +1025,6 @@
             return { ok: true, body: { client_name: raw, client_code: clientPick.code,
                                        client_ref_id: parseInt(clientPick.id, 10) || null } };
         }
-        // Graceful fallback: the typed value exactly matches one visible row.
         var match = comboRows.filter(function (c) { return c.name === raw; })[0];
         if (match) {
             return { ok: true, body: { client_name: raw, client_code: match.code || '',
@@ -594,15 +1036,16 @@
 
     // ---------------------------------------------------------------- boot
     function boot() {
+        readInitialTabFromUrl();
         bindQuickChips();
         wireEvents();
         wireClientEntry();
-        refresh();
+        refresh(true);
         timer = setInterval(function () {
-            if (!document.hidden) refresh();
+            if (!document.hidden) refresh(false);
         }, POLL_MS);
         document.addEventListener('visibilitychange', function () {
-            if (!document.hidden) refresh();
+            if (!document.hidden) refresh(false);
         });
     }
 

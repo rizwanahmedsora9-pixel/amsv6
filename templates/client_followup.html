@@ -3,8 +3,8 @@
 <style>
     /* =====================================================================
        Client Follow Up — theme-aware colour system (Dark + Light)
-       Two big cards (Pending / Completed) in the Tasker visual language,
-       plus the full-screen blocking alarm overlay.
+       Isolated tabs on one page, each with its own stats, search,
+       two big cards (Pending / Completed), and full-screen blocking alarm.
        ===================================================================== */
     :root {
         --fu-panel-bg: #151f32;
@@ -18,6 +18,17 @@
         --fu-text-muted: #a8b8d0;
         --fu-accent: #fbbf24;
         --fu-accent-hover: #fcd34d;
+
+        --fu-tab-bg: #151f32;
+        --fu-tab-hover: #1e2d47;
+        --fu-tab-active-bg: #291d09;
+        --fu-tab-active-border: #f59e0b;
+        --fu-tab-active-text: #fde68a;
+        --fu-tab-badge-bg: #0c1424;
+        --fu-tab-badge-text: #a8b8d0;
+        --fu-tab-badge-pend-bg: rgba(217, 119, 6, .28);
+        --fu-tab-badge-pend-text: #fcd34d;
+        --fu-tab-badge-pend-border: #b45309;
 
         --fu-pending-border: #f59e0b;
         --fu-pending-head-bg: #291d09;
@@ -54,6 +65,17 @@
         --fu-accent: #b45309;
         --fu-accent-hover: #92400e;
 
+        --fu-tab-bg: #ffffff;
+        --fu-tab-hover: #f1f5f9;
+        --fu-tab-active-bg: #fef3c7;
+        --fu-tab-active-border: #d97706;
+        --fu-tab-active-text: #78350f;
+        --fu-tab-badge-bg: #e2e8f0;
+        --fu-tab-badge-text: #475569;
+        --fu-tab-badge-pend-bg: #fde68a;
+        --fu-tab-badge-pend-text: #92400e;
+        --fu-tab-badge-pend-border: #f59e0b;
+
         --fu-pending-border: #d97706;
         --fu-pending-head-bg: #fef3c7;
         --fu-pending-head-border: #f59e0b;
@@ -88,15 +110,140 @@
         border-radius: .5rem;
         padding: .4rem .85rem;
         font-size: .86rem;
+        cursor: pointer;
     }
-    .fu-btn:hover { background: var(--fu-surface-hover); color: var(--fu-text); }
+    .fu-btn:hover:not(:disabled) { background: var(--fu-surface-hover); color: var(--fu-text); }
+    .fu-btn:disabled { opacity: .45; cursor: not-allowed; }
     .fu-btn-amber { background: #d97706; border-color: #b45309; color: #fff; }
-    .fu-btn-amber:hover { background: #f59e0b; color: #fff; }
+    .fu-btn-amber:hover:not(:disabled) { background: #f59e0b; color: #fff; }
     .fu-btn-green { background: #16a34a; border-color: #15803d; color: #fff; }
-    .fu-btn-green:hover { background: #22c55e; color: #fff; }
+    .fu-btn-green:hover:not(:disabled) { background: #22c55e; color: #fff; }
     .fu-btn-red { background: #b91c1c; border-color: #991b1b; color: #fff; }
-    .fu-btn-red:hover { background: #dc2626; color: #fff; }
-    .fu-btn-sm { padding: .22rem .6rem; font-size: .78rem; border-radius: .4rem; }
+    .fu-btn-red:hover:not(:disabled) { background: #dc2626; color: #fff; }
+    .fu-btn-ghost-danger { color: var(--fu-danger); }
+    .fu-btn-ghost-danger:hover:not(:disabled) {
+        background: var(--fu-overdue-bg);
+        border-color: var(--fu-overdue-border);
+        color: var(--fu-danger);
+    }
+    .fu-btn-sm { padding: .24rem .62rem; font-size: .78rem; border-radius: .4rem; }
+
+    /* ---------------- Isolated tab strip ---------------- */
+    .fu-tabs-wrap {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: .45rem;
+        margin-bottom: .9rem;
+        padding: .5rem .6rem;
+        background: var(--fu-surface);
+        border: 1px solid var(--fu-panel-border);
+        border-radius: .8rem;
+    }
+    .fu-tab-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: .45rem;
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+    .fu-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: .45rem;
+        padding: .44rem .82rem;
+        border-radius: .58rem;
+        border: 1px solid var(--fu-border);
+        background: var(--fu-tab-bg);
+        color: var(--fu-text-body);
+        font-weight: 600;
+        font-size: .86rem;
+        cursor: pointer;
+        transition: background .12s ease, border-color .12s ease, color .12s ease;
+        max-width: 100%;
+    }
+    .fu-tab:hover { background: var(--fu-tab-hover); color: var(--fu-text); }
+    .fu-tab.active {
+        background: var(--fu-tab-active-bg);
+        border-color: var(--fu-tab-active-border);
+        color: var(--fu-tab-active-text);
+        font-weight: 700;
+        box-shadow: 0 0 0 1px var(--fu-tab-active-border);
+    }
+    .fu-tab-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 220px;
+    }
+    .fu-tab-count {
+        font-size: .72rem;
+        font-weight: 700;
+        min-width: 1.35rem;
+        height: 1.35rem;
+        padding: 0 .38rem;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--fu-tab-badge-bg);
+        color: var(--fu-tab-badge-text);
+        border: 1px solid transparent;
+    }
+    .fu-tab-count.has-pending {
+        background: var(--fu-tab-badge-pend-bg);
+        color: var(--fu-tab-badge-pend-text);
+        border-color: var(--fu-tab-badge-pend-border);
+    }
+    .fu-tab-over {
+        font-size: .7rem;
+        font-weight: 800;
+        padding: .08rem .42rem;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        gap: .2rem;
+        background: #dc2626;
+        color: #fff;
+        animation: fuTabPulse 1.4s ease-in-out infinite;
+    }
+    @keyframes fuTabPulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: .65; }
+    }
+    .fu-tab-add {
+        display: inline-flex;
+        align-items: center;
+        gap: .3rem;
+        padding: .44rem .8rem;
+        border-radius: .58rem;
+        border: 1px dashed var(--fu-accent);
+        background: transparent;
+        color: var(--fu-accent);
+        font-weight: 700;
+        font-size: .83rem;
+        cursor: pointer;
+        white-space: nowrap;
+    }
+    .fu-tab-add:hover {
+        background: var(--fu-tab-active-bg);
+        color: var(--fu-tab-active-text);
+        border-style: solid;
+    }
+    .fu-tab-ctx-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: .3rem;
+        font-size: .74rem;
+        font-weight: 700;
+        padding: .14rem .58rem;
+        border-radius: 999px;
+        background: var(--fu-tab-active-bg);
+        color: var(--fu-tab-active-text);
+        border: 1px solid var(--fu-tab-active-border);
+        vertical-align: middle;
+    }
 
     .fu-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .6rem; margin-bottom: .9rem; }
     .fu-stat { background: var(--fu-panel-bg); border: 1px solid var(--fu-panel-border); border-radius: .7rem; padding: .55rem .8rem; }
@@ -108,6 +255,26 @@
     .fu-stat-over .fu-stat-value { color: var(--fu-stat-over); }
 
     .fu-panel { background: var(--fu-panel-bg); border: 1px solid var(--fu-panel-border); border-radius: .8rem; padding: 1rem; }
+    .fu-panel .fu-search-input {
+        background: var(--fu-surface);
+        border-color: var(--fu-border);
+        color: var(--fu-text);
+        max-width: 300px;
+    }
+    .fu-panel .fu-search-input::placeholder { color: var(--fu-text-muted); }
+    .fu-panel .fu-search-input:focus {
+        background: var(--fu-surface);
+        color: var(--fu-text);
+        border-color: var(--fu-accent);
+        box-shadow: none;
+    }
+    .fu-toolbar-meta {
+        margin-left: auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: .45rem;
+    }
 
     /* ---------------- Two-card board ---------------- */
     .fu-card { background: var(--fu-surface); border: 1px solid var(--fu-border); border-radius: .8rem; overflow: hidden; height: 100%; display: flex; flex-direction: column; }
@@ -151,28 +318,41 @@
     .fu-combo-empty { padding: .6rem .65rem; font-size: .82rem; color: var(--fu-text-muted); }
 
     /* -------- Mode toggle: combo list  vs  free text --------------------- */
-    .fu-mode-btn { border: 1px solid var(--fu-border); background: var(--fu-surface-2); color: var(--fu-text-body); font-weight: 600; border-radius: .5rem; padding: .3rem .75rem; font-size: .8rem; }
+    .fu-mode-btn { border: 1px solid var(--fu-border); background: var(--fu-surface-2); color: var(--fu-text-body); font-weight: 600; border-radius: .5rem; padding: .3rem .75rem; font-size: .8rem; cursor: pointer; }
     .fu-mode-btn:hover { background: var(--fu-surface-hover); color: var(--fu-text); }
     .fu-mode-btn.active { background: var(--fu-accent); border-color: var(--fu-accent); color: #111; }
     .fu-mode-btn.active:hover { background: var(--fu-accent-hover); color: #111; }
+    html[data-theme="light"] .fu-mode-btn.active { color: #fff; }
+    html[data-theme="light"] .fu-mode-btn.active:hover { color: #fff; }
 
     .fu-quick { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .4rem; }
     .fu-quick-chip { font-size: .74rem; font-weight: 700; border: 1px solid var(--fu-border); background: var(--fu-surface-2); color: var(--fu-text-body); border-radius: 999px; padding: .12rem .6rem; cursor: pointer; }
     .fu-quick-chip:hover { background: var(--fu-accent); border-color: var(--fu-accent); color: #111; }
 
+    .fu-warn-box {
+        background: var(--fu-overdue-bg);
+        border: 1px solid var(--fu-overdue-border);
+        color: var(--fu-overdue-text);
+        border-radius: .55rem;
+        padding: .65rem .8rem;
+        font-size: .84rem;
+    }
+
     /* ---------------- Modal ---------------- */
     .fu-modal .modal-content { background: var(--fu-panel-bg); border: 1px solid var(--fu-panel-border); color: var(--fu-text-body); }
-    .fu-modal .modal-title { color: var(--fu-text); }
+    .fu-modal .modal-title { color: var(--fu-text); display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+    .fu-modal .modal-header, .fu-modal .modal-footer { border-color: var(--fu-border); }
     .fu-modal .form-control, .fu-modal .form-select {
         background: var(--fu-surface); border-color: var(--fu-border); color: var(--fu-text);
     }
     .fu-modal .form-control:focus { background: var(--fu-surface); color: var(--fu-text); }
     .fu-modal .form-label { color: var(--fu-text); font-weight: 600; }
     .fu-modal .text-danger { color: var(--fu-danger) !important; }
+    html[data-theme="light"] .fu-modal .btn-close-white { filter: none; }
 
     /* =====================================================================
        FULL-SCREEN BLOCKING ALARM — no close button, no backdrop dismiss.
-       The page stays locked until every overdue note is snoozed or done.
+       Locked for the active tab until every overdue note is snoozed or done.
        ===================================================================== */
     #fuBlocker {
         position: fixed; inset: 0; z-index: 2147483000;
@@ -192,7 +372,17 @@
         border: 4px solid #fecaca; border-radius: 1rem;
         padding: 1.2rem 1.3rem; box-shadow: 0 0 60px rgba(255, 255, 255, .25);
     }
-    .fu-blocker-box h2 { margin: 0 0 .2rem; font-size: 1.45rem; font-weight: 800; letter-spacing: .02em; }
+    .fu-blocker-box h2 { margin: 0 0 .2rem; font-size: 1.45rem; font-weight: 800; letter-spacing: .02em; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    .fu-blocker-tab {
+        font-size: .78rem;
+        font-weight: 800;
+        letter-spacing: .03em;
+        text-transform: uppercase;
+        padding: .15rem .6rem;
+        border-radius: 999px;
+        background: #fecaca;
+        color: #7f1d1d;
+    }
     .fu-blocker-box .fu-blocker-sub { font-size: .86rem; color: #fecaca; margin-bottom: .9rem; }
     .fu-blocker-note { background: rgba(0, 0, 0, .35); border: 1px solid #fecaca; border-radius: .7rem; padding: .7rem .8rem; margin-bottom: .6rem; }
     .fu-blocker-note .fu-bn-title { font-weight: 700; font-size: .95rem; }
@@ -209,9 +399,9 @@
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
     <div>
         <h3 class="mb-1 fw-bold"><i class="bi bi-journal-check me-2"></i>Client Follow Up</h3>
-        <div class="text-secondary" style="font-size:.84rem;">
-            Private notes — a client visited and asked for something. Set the follow-up time,
-            snooze to reschedule, mark done. Overdue notes raise a blocking alarm.
+        <div style="font-size:.84rem; color:var(--fu-text-muted);">
+            Private follow-up boards — separate isolated tabs for Clients, Contractors,
+            New Clients, or any custom tab you create right here.
         </div>
     </div>
     <div class="d-flex flex-wrap gap-2">
@@ -224,6 +414,16 @@
     </div>
 </div>
 
+<!-- ===================== Isolated Tab Bar ===================== -->
+<div class="fu-tabs-wrap" id="fuTabsWrap">
+    <div class="fu-tab-bar" id="fuTabBar" role="tablist" aria-label="Follow-up tabs">
+        <span style="font-size:.82rem; color:var(--fu-text-muted); padding:.3rem .4rem;">Loading tabs…</span>
+    </div>
+    <button type="button" id="fuNewTabBtn" class="fu-tab-add" title="Create a new isolated follow-up tab">
+        <i class="bi bi-plus-lg"></i> New Tab
+    </button>
+</div>
+
 <div class="fu-stats">
     <div class="fu-stat fu-stat-total"><div class="fu-stat-label">Total</div><div class="fu-stat-value" id="fucTotal">0</div></div>
     <div class="fu-stat fu-stat-pend"><div class="fu-stat-label">Pending</div><div class="fu-stat-value" id="fucPending">0</div></div>
@@ -231,10 +431,21 @@
     <div class="fu-stat fu-stat-over"><div class="fu-stat-label">Overdue (alarm)</div><div class="fu-stat-value" id="fucOverdue">0</div></div>
 </div>
 
-<div class="fu-panel">
+<div class="fu-panel" role="tabpanel" id="fuTabPanel">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-        <input id="fuSearch" class="form-control" style="max-width:280px;"
-               placeholder="Search note no / client / subject…">
+        <input id="fuSearch" class="form-control fu-search-input"
+               placeholder="Search note no / name / subject…">
+        <div class="fu-toolbar-meta">
+            <span class="fu-tab-ctx-badge" id="fuActiveTabLabel" title="Currently active isolated tab">
+                <i class="bi bi-folder2-open"></i><span>—</span>
+            </span>
+            <button type="button" id="fuEditTabBtn" class="fu-btn fu-btn-sm" title="Rename or change default entry mode for this tab">
+                <i class="bi bi-pencil me-1"></i>Rename tab
+            </button>
+            <button type="button" id="fuDeleteTabBtn" class="fu-btn fu-btn-sm fu-btn-ghost-danger" title="Delete this tab">
+                <i class="bi bi-trash3 me-1"></i>Delete tab
+            </button>
+        </div>
     </div>
 
     <div class="row g-3">
@@ -277,19 +488,22 @@
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title"><i class="bi bi-plus-circle me-2"></i>New Follow-Up Note</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <h5 class="modal-title">
+                    <span><i class="bi bi-plus-circle me-2"></i>New Follow-Up Note</span>
+                    <span class="fu-tab-ctx-badge" id="fuNewTabBadge">Clients</span>
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <div class="mb-3">
-                    <label class="form-label">Client <span class="text-danger">*</span></label>
+                    <label class="form-label" id="fuClientFieldLabel">Client <span class="text-danger">*</span></label>
                     <div class="d-flex flex-wrap gap-2 mb-2" role="group" aria-label="Client entry mode">
                         <button type="button" class="fu-mode-btn active" id="fuModeListBtn" data-mode="list"
                                 title="Search and pick from the existing client list">
                             <i class="bi bi-list-ul me-1"></i>Client list
                         </button>
                         <button type="button" class="fu-mode-btn" id="fuModeFreeBtn" data-mode="free"
-                                title="Type any name — for a brand-new prospect">
+                                title="Type any name — for a brand-new prospect, contractor, or custom entry">
                             <i class="bi bi-pencil-square me-1"></i>Free text (new prospect)
                         </button>
                     </div>
@@ -298,7 +512,7 @@
                                placeholder="Type to search the client list…">
                         <div class="fu-combo-list" id="fuClientList"></div>
                     </div>
-                    <div class="text-secondary mt-1" style="font-size:.76rem;" id="fuClientHint">
+                    <div class="mt-1" style="font-size:.76rem; color:var(--fu-text-muted);" id="fuClientHint">
                         Searchable list — click a client to pick it (↑ ↓ to move, Enter to select).
                     </div>
                 </div>
@@ -310,7 +524,7 @@
                 <div class="mb-3">
                     <label class="form-label">Details</label>
                     <textarea id="fuDetails" class="form-control" rows="2" maxlength="1000"
-                              placeholder="Optional detail — rate, quantity, when they will come back…"></textarea>
+                              placeholder="Optional detail — rate, quantity, phone, when they will come back…"></textarea>
                 </div>
                 <label class="form-label">Follow-up time <span class="text-danger">*</span></label>
                 <input type="datetime-local" id="fuFollowUpAt" class="form-control">
@@ -337,8 +551,11 @@
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title"><i class="bi bi-alarm me-2"></i>Snooze — reschedule</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <h5 class="modal-title">
+                    <span><i class="bi bi-alarm me-2"></i>Snooze — reschedule</span>
+                    <span class="fu-tab-ctx-badge" id="fuSnoozeTabBadge" style="display:none;"></span>
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <div class="mb-2" style="font-size:.88rem;">
@@ -366,13 +583,87 @@
     </div>
 </div>
 
+<!-- ===================== Create / Edit Tab modal ===================== -->
+<div class="modal fade fu-modal" id="fuTabModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="fuTabModalTitle">
+                    <i class="bi bi-folder-plus me-2"></i>New Tab
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label" for="fuTabName">Tab name <span class="text-danger">*</span></label>
+                    <input id="fuTabName" class="form-control" maxlength="60" autocomplete="off"
+                           placeholder="e.g. Contractors, Architects, Dealers, Urgent…">
+                    <div class="mt-1" style="font-size:.76rem; color:var(--fu-text-muted);">
+                        Each tab has its own completely separate notes, counters, search and alarm.
+                    </div>
+                </div>
+                <div>
+                    <label class="form-label">Default name entry mode</label>
+                    <div class="d-flex flex-wrap gap-2" role="group" aria-label="Default entry mode">
+                        <button type="button" class="fu-mode-btn active" id="fuTabModeFreeBtn" data-tab-mode="free">
+                            <i class="bi bi-pencil-square me-1"></i>Free text
+                        </button>
+                        <button type="button" class="fu-mode-btn" id="fuTabModeListBtn" data-tab-mode="list">
+                            <i class="bi bi-list-ul me-1"></i>Client list
+                        </button>
+                    </div>
+                    <div class="mt-1" style="font-size:.76rem; color:var(--fu-text-muted);">
+                        You can still toggle between Client list and Free text inside any note.
+                    </div>
+                </div>
+                <div id="fuTabError" class="text-danger mt-2" style="font-size:.82rem; display:none;"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="fu-btn" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="fu-btn fu-btn-amber" id="fuTabSaveBtn">
+                    <i class="bi bi-check-lg me-1"></i> Create Tab
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ===================== Delete Tab modal ===================== -->
+<div class="modal fade fu-modal" id="fuDeleteTabModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">
+                    <i class="bi bi-trash3 me-2 text-danger"></i>Delete Tab
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2" style="font-size:.9rem;">
+                    Delete tab <strong id="fuDeleteTabName" style="color:var(--fu-text);"></strong>?
+                </p>
+                <div id="fuDeleteTabMsg" class="mb-1" style="font-size:.84rem; color:var(--fu-text-muted);"></div>
+                <div id="fuDeleteTabError" class="text-danger mt-2" style="font-size:.82rem; display:none;"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="fu-btn" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="fu-btn fu-btn-red" id="fuDeleteTabConfirmBtn">
+                    <i class="bi bi-trash3 me-1"></i> Delete Tab
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- ============ FULL-SCREEN BLOCKING ALARM (no dismiss) ============ -->
 <div id="fuBlocker" role="alertdialog" aria-modal="true" aria-labelledby="fuBlockerTitle">
     <div class="fu-blocker-box">
-        <h2 id="fuBlockerTitle"><i class="bi bi-exclamation-octagon-fill me-2"></i>FOLLOW-UP ALARM</h2>
-        <div class="fu-blocker-sub">
-            Follow-up time(s) missed. This page stays locked — snooze to a new time
-            or mark done to continue.
+        <h2 id="fuBlockerTitle">
+            <span><i class="bi bi-exclamation-octagon-fill me-2"></i>FOLLOW-UP ALARM</span>
+            <span class="fu-blocker-tab" id="fuBlockerTab" style="display:none;"></span>
+        </h2>
+        <div class="fu-blocker-sub" id="fuBlockerSub">
+            Follow-up time(s) missed in this tab. Snooze to a new time or mark done to continue.
         </div>
         <div id="fuBlockerList"></div>
         <button type="button" class="fu-btn fu-blocker-sound" id="fuSoundBtn" style="display:none;">
@@ -381,5 +672,5 @@
     </div>
 </div>
 
-<script src="{{ url_for('static', filename='client_followup.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='client_followup.js') }}?v=2"></script>
 {% endblock %}
