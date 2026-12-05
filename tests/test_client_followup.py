@@ -582,6 +582,108 @@ def test_legacy_database_without_tabs_upgrades_safely(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# "Save in tab" chooser — a brand-new tab made after page load is a valid
+# save target, renames follow the same tab id, deletes stop being offered
+# ---------------------------------------------------------------------------
+def test_note_saved_into_brand_new_tab_then_rename_and_delete(desk):
+    _, adnan, _, _ = desk
+    tabs = adnan.get('/client-follow-up/api/tabs').get_json()['tabs']
+    clients_id = tabs[0]['id']
+
+    # A tab made after the page loaded (what the chooser's "+ New tab…"
+    # creates) is immediately a valid save target.
+    created = adnan.post('/client-follow-up/api/tabs',
+                         json={'name': 'Architects', 'entry_mode': 'free'})
+    assert created.status_code == 201
+    arch_id = created.get_json()['tab']['id']
+
+    note = adnan.post('/client-follow-up/api/notes', json=payload(
+        tab_id=arch_id, client_name='Studio Architect',
+        subject='Rate for 300 bags')).get_json()['note']
+    assert note['tab_id'] == arch_id
+    assert note['tab_name'] == 'Architects'
+
+    arch_board = adnan.get(f'/client-follow-up/api/board?tab_id={arch_id}').get_json()
+    assert [n['id'] for n in arch_board['pending']] == [note['id']]
+    assert arch_board['tabs'][-1]['name'] == 'Architects'
+    assert arch_board['tabs'][-1]['counts']['pending'] == 1
+
+    clients_board = adnan.get(
+        f'/client-follow-up/api/board?tab_id={clients_id}').get_json()
+    assert note['id'] not in [n['id'] for n in clients_board['pending']]
+
+    # Renaming keeps the same tab id, so the chooser's auto-updated label
+    # still saves into the same tab.
+    assert adnan.post(f'/client-follow-up/api/tabs/{arch_id}/update',
+                      json={'name': 'Architects & Designers'}).status_code == 200
+    note2 = adnan.post('/client-follow-up/api/notes', json=payload(
+        tab_id=arch_id, subject='Second visit')).get_json()['note']
+    assert note2['tab_id'] == arch_id
+    assert note2['tab_name'] == 'Architects & Designers'
+
+    # After the tab is deleted it is no longer offered: saving with its id
+    # is refused (404) instead of silently landing in another tab.
+    assert adnan.post(f'/client-follow-up/api/tabs/{arch_id}/delete',
+                      json={'force': True}).status_code == 200
+    assert adnan.post('/client-follow-up/api/notes',
+                      json=payload(tab_id=arch_id)).status_code == 404
+
+
+def test_save_tab_selector_wiring_in_js():
+    """The chooser must be rebuilt from live tabs, not hard-coded names."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1]
+          / 'static' / 'client_followup.js').read_text(encoding='utf-8')
+    for token in (
+        'fuSaveTabSelect',
+        'renderSaveTabOptions',
+        'applySaveTabSelection',
+        'reopenNewNoteModalAfterTab',
+        "NEW_TAB_VALUE = '__new__'",
+        'Save in "',
+    ):
+        assert token in js, token
+    # No hard-coded starter-tab list feeding the selector.
+    assert '["Clients", "Contractors"' not in js
+    assert "['Clients', 'Contractors'" not in js
+
+
+def test_save_in_tab_chooser_auto_updates_in_dom(desk, tmp_path):
+    """Drive the rendered page in jsdom: chooser lists live tabs, a tab made
+    from inside a half-written note becomes the pre-selected save target,
+    and saving into it switches the board.  Skipped without node/jsdom."""
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    _, adnan, _, _ = desk
+    html = adnan.get('/client-follow-up').data.decode()
+    assert 'id="fuSaveTabSelect"' in html
+    page = tmp_path / 'followup_page.html'
+    page.write_text(html, encoding='utf-8')
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    repo = Path(__file__).resolve().parents[1]
+    probe = subprocess.run([node, '-e', "require.resolve('jsdom')"],
+                           cwd=repo, capture_output=True, text=True,
+                           env=os.environ.copy())
+    if probe.returncode != 0:
+        pytest.skip('jsdom is not installed (npm install jsdom)')
+    harness = repo / 'tests' / 'js' / 'client_followup_save_tab.js'
+    result = subprocess.run([node, str(harness), str(page)],
+                            cwd=repo, capture_output=True, text=True,
+                            timeout=180, env=os.environ.copy())
+    output = (result.stdout or '') + (result.stderr or '')
+    if 'SKIP:' in output and result.returncode == 0:
+        pytest.skip(output.strip())
+    assert result.returncode == 0, output
+    assert '19/19 checks passed' in output, output
+
+
+# ---------------------------------------------------------------------------
 # Template smoke check — tab controls and PR #34 mode toggle stay rendered
 # ---------------------------------------------------------------------------
 def test_page_renders_tab_controls_and_modals(desk):
@@ -596,6 +698,9 @@ def test_page_renders_tab_controls_and_modals(desk):
         'id="fuDeleteTabModal"',
         'id="fuModeListBtn"',
         'id="fuModeFreeBtn"',
-        'client_followup.js?v=2',
+        'id="fuSaveTabSelect"',
+        'id="fuSaveTabHint"',
+        'Save this follow-up in tab',
+        'client_followup.js?v=3',
     ):
         assert token in html, token
