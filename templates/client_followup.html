@@ -496,6 +496,18 @@
             </div>
             <div class="modal-body">
                 <div class="mb-3">
+                    <label class="form-label" for="fuSaveTabSelect">
+                        <i class="bi bi-folder2-open me-1"></i>Save this follow-up in tab <span class="text-danger">*</span>
+                    </label>
+                    <select id="fuSaveTabSelect" class="form-select">
+                        <option value="" disabled>Loading tabs…</option>
+                    </select>
+                    <div class="mt-1" style="font-size:.76rem; color:var(--fu-text-muted);" id="fuSaveTabHint">
+                        Choose which tab this note belongs to. Tabs you create, rename or delete
+                        appear here automatically — no reload needed.
+                    </div>
+                </div>
+                <div class="mb-3">
                     <label class="form-label" id="fuClientFieldLabel">Client <span class="text-danger">*</span></label>
                     <div class="d-flex flex-wrap gap-2 mb-2" role="group" aria-label="Client entry mode">
                         <button type="button" class="fu-mode-btn active" id="fuModeListBtn" data-mode="list"
@@ -672,5 +684,5 @@
     </div>
 </div>
 
-<script src="{{ url_for('static', filename='client_followup.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='client_followup.js') }}?v=3"></script>
 {% endblock %}

@@ -29,6 +29,16 @@
     var deleteTargetTab = null;
     var deleteRequiresForce = false;
 
+    // "Save in tab" chooser inside the New Note modal.  The options are rebuilt
+    // from the live tab list (state.tabs) on every render, so tabs created,
+    // renamed or deleted anywhere on the board appear here automatically.
+    var NEW_TAB_VALUE = '__new__';
+    var saveTabOptionsSignature = '';
+    var tabForNoteInFlight = false;    // "+ New tab…" chosen inside New Note
+    var tabModalOpenedForNote = false;
+    var tabForNotePrevTabId = null;    // selection before "+ New tab…"
+    var tabForNoteSavedId = null;      // tab just created for this note
+
     var alarmTimer = null;
     var blockerKey = '';
 
@@ -262,6 +272,122 @@
         if (blockerOn() && e.key === 'Escape') e.stopPropagation();
     }, true);
 
+    // ------------------------------------------- "Save in tab" chooser
+    // The New Note modal ASKs which tab to save in: a <select> rebuilt from
+    // the live tab list every time tabs change (create / rename / delete /
+    // poll refresh), defaulting to the board's active tab.  Choosing the
+    // "+ New tab…" entry creates a tab first and then returns to the note
+    // being written with the new tab pre-selected.
+    function tabById(tabId) {
+        var id = parseInt(tabId, 10);
+        if (!(id > 0)) return null;
+        var tabs = state.tabs || [];
+        for (var i = 0; i < tabs.length; i++) {
+            if (tabs[i].id === id) return tabs[i];
+        }
+        return null;
+    }
+
+    function updateClientFieldLabel(tab) {
+        var lbl = $('fuClientFieldLabel');
+        if (!lbl || !tab) return;
+        var labelText = (tab.slug === 'clients') ? 'Client' : 'Name / Client';
+        lbl.innerHTML = esc(labelText) + ' <span class="text-danger">*</span>';
+    }
+
+    function updateSaveTabHint(tab) {
+        var hint = $('fuSaveTabHint');
+        if (hint) {
+            hint.textContent = tab
+                ? ('This note will be saved in "' + tab.name + '" — with its own pending list, ' +
+                   'counters and alarm. Pick a different tab above, or choose "+ New tab…" to create one now.')
+                : 'No tabs available yet — choose "+ New tab…" to create one.';
+        }
+        var btn = $('fuSaveBtn');
+        if (btn) {
+            btn.innerHTML = '<i class="bi bi-check-lg me-1"></i> ' +
+                (tab ? ('Save in "' + esc(tab.name) + '"') : 'Save Note');
+        }
+    }
+
+    function renderSaveTabOptions(preferredId) {
+        var el = $('fuSaveTabSelect');
+        if (!el) return;
+        var tabs = state.tabs || [];
+
+        var desired = null;
+        if (preferredId != null && preferredId !== '') {
+            desired = parseInt(preferredId, 10);
+        } else if (el.value && el.value !== NEW_TAB_VALUE) {
+            desired = parseInt(el.value, 10);
+        }
+        if (!(desired > 0)) {
+            desired = createTargetTabId || activeTabId ||
+                (currentTab() ? currentTab().id : null) ||
+                (tabs[0] ? tabs[0].id : null);
+        }
+        if (desired && !tabById(desired)) {
+            // Selected tab was deleted elsewhere — fall back to the active
+            // tab (when it still exists), otherwise the first tab.
+            var active = currentTab();
+            desired = (active && tabById(active.id) ? active.id : null) ||
+                (tabs[0] ? tabs[0].id : null);
+        }
+
+        var signature = tabs.map(function (t) {
+            var c = t.counts || {};
+            return t.id + ':' + t.name + ':' + (c.pending || 0);
+        }).join('|') + '::' + (desired || '');
+        if (signature === saveTabOptionsSignature && el.options.length) return;
+        saveTabOptionsSignature = signature;
+
+        el.innerHTML = tabs.map(function (t) {
+            var c = t.counts || {};
+            var pend = c.pending || 0;
+            var label = t.name + (pend > 0 ? ' (' + pend + ' pending)' : '');
+            return '<option value="' + t.id + '"' +
+                (t.id === desired ? ' selected' : '') + '>' + esc(label) + '</option>';
+        }).join('') + '<option value="' + NEW_TAB_VALUE + '">+ New tab…</option>';
+        if (desired) el.value = String(desired);
+        updateSaveTabHint(tabById(desired));
+    }
+
+    function applySaveTabSelection(tabId, applyMode) {
+        var tab = tabById(tabId) || currentTab();
+        if (!tab) return null;
+        createTargetTabId = tab.id;
+        var badge = $('fuNewTabBadge');
+        if (badge) badge.textContent = tab.name;
+        updateClientFieldLabel(tab);
+        updateSaveTabHint(tab);
+        if (applyMode) {
+            // Follow the chosen tab's remembered/default name-entry mode
+            // (e.g. Contractors → free text, Clients → client list).
+            var preferredMode = modeByTab[String(tab.id)] || tab.entry_mode || 'list';
+            setClientMode(preferredMode, false);
+        }
+        return tab;
+    }
+
+    function reopenNewNoteModalAfterTab() {
+        if (!tabForNoteInFlight) return;
+        tabForNoteInFlight = false;
+        tabModalOpenedForNote = false;
+        var savedId = tabForNoteSavedId;
+        tabForNoteSavedId = null;
+        var prevId = tabForNotePrevTabId;
+        tabForNotePrevTabId = null;
+        if (savedId) {
+            renderSaveTabOptions(savedId);
+            applySaveTabSelection(savedId, true);
+        } else if (prevId) {
+            // Tab creation cancelled — back to the note with its previous tab.
+            renderSaveTabOptions(prevId);
+            applySaveTabSelection(prevId, false);
+        }
+        bootstrap.Modal.getOrCreateInstance($('fuNewModal')).show();
+    }
+
     // ------------------------------------------------------------- render
     function renderTabs() {
         var bar = $('fuTabBar');
@@ -314,8 +440,13 @@
         var newBtn = $('fuNewBtn');
         if (newBtn) {
             newBtn.disabled = !active;
-            newBtn.title = active ? ('Add a new note in ' + active.name) : 'New Note';
+            newBtn.title = active
+                ? ('New follow-up note — choose the tab to save in (defaults to ' + active.name + ')')
+                : 'New Note';
         }
+        // Auto-update the New Note "Save in tab" choices whenever the tab
+        // list changes (created / renamed / deleted / poll refresh).
+        renderSaveTabOptions();
     }
 
     function matches(n) {
@@ -592,6 +723,7 @@
         post(url, { name: name, entry_mode: tabModalMode }).then(function (data) {
             bootstrap.Modal.getOrCreateInstance($('fuTabModal')).hide();
             var saved = data.tab;
+            var forNote = tabForNoteInFlight && !isEdit && !!saved;
             if (saved) {
                 if (isEdit) {
                     // Apply the newly saved default mode on this tab.
@@ -599,11 +731,21 @@
                 } else {
                     searchByTab[String(saved.id)] = '';
                 }
-                activeTabId = saved.id;
-                activeTabSlug = saved.slug || null;
-                syncUrlToTab(saved);
+                if (forNote) {
+                    // Created from inside the New Note modal ("+ New tab…"):
+                    // stay on the current board tab, remember the new tab as
+                    // the note's chosen tab, and return to the note when the
+                    // tab modal finishes hiding (hidden.bs.modal handler).
+                    tabForNoteSavedId = saved.id;
+                    setTimeout(reopenNewNoteModalAfterTab, 700); // fallback if hidden event is missed
+                } else {
+                    activeTabId = saved.id;
+                    activeTabSlug = saved.slug || null;
+                    syncUrlToTab(saved);
+                }
             }
             if (data.tabs) state.tabs = data.tabs;
+            if (forNote) renderSaveTabOptions(tabForNoteSavedId);
             refresh(true);
         }).catch(function (e) {
             showFormError('fuTabError', e.message || 'Failed to save tab.');
@@ -788,45 +930,94 @@
             render();
         });
 
-        // New Note modal (scoped to the active tab when opened)
+        // New Note modal — ASKs which tab to save in (the "Save in tab"
+        // select defaults to the active tab and auto-updates with new tabs).
         $('fuNewBtn').addEventListener('click', function () {
             var tab = currentTab();
             if (!tab) return;
             createTargetTabId = tab.id;
-            $('fuNewTabBadge').textContent = tab.name;
-            var lbl = $('fuClientFieldLabel');
-            if (lbl) {
-                var labelText = (tab.slug === 'clients') ? 'Client' : 'Name / Client';
-                lbl.innerHTML = esc(labelText) + ' <span class="text-danger">*</span>';
-            }
             showFormError('fuNewError', '');
             $('fuSubject').value = '';
             $('fuDetails').value = '';
             $('fuClientInput').value = '';
             clientPick = null;
-            var preferredMode = modeByTab[String(tab.id)] || tab.entry_mode || 'list';
-            setClientMode(preferredMode, false);
+            renderSaveTabOptions(tab.id);
+            applySaveTabSelection(tab.id, true);
             fillQuick('fuFollowUpAt', 60, false);
             bootstrap.Modal.getOrCreateInstance($('fuNewModal')).show();
         });
+
+        // "Save in tab" chooser inside the New Note modal.
+        $('fuSaveTabSelect').addEventListener('change', function () {
+            var val = this.value;
+            if (val === NEW_TAB_VALUE) {
+                // Create a tab first, then come back to this very note with
+                // the new tab selected (typed fields are preserved).
+                tabForNotePrevTabId = createTargetTabId;
+                tabForNoteSavedId = null;
+                tabForNoteInFlight = true;
+                tabModalOpenedForNote = false;
+                if (tabForNotePrevTabId != null) this.value = String(tabForNotePrevTabId);
+                bootstrap.Modal.getOrCreateInstance($('fuNewModal')).hide();
+                setTimeout(function () {
+                    if (tabForNoteInFlight && !tabModalOpenedForNote) {
+                        tabModalOpenedForNote = true;
+                        openNewTabModal();
+                    }
+                }, 700); // fallback if hidden.bs.modal is missed
+                return;
+            }
+            var tid = parseInt(val, 10);
+            if (tid > 0) applySaveTabSelection(tid, true);
+        });
+
+        // New Note hidden → open the tab creator (after its transition).
+        $('fuNewModal').addEventListener('hidden.bs.modal', function () {
+            if (tabForNoteInFlight && !tabModalOpenedForNote) {
+                tabModalOpenedForNote = true;
+                openNewTabModal();
+            }
+        });
+
+        // Tab creator hidden → return to the New Note being written.
+        $('fuTabModal').addEventListener('hidden.bs.modal', reopenNewNoteModalAfterTab);
         $('fuSaveBtn').addEventListener('click', function () {
             var client = clientFieldBody();
             if (!client.ok) { showFormError('fuNewError', client.error); return; }
+            // The tab the user picked in "Save this follow-up in tab".
+            var saveTabId = parseInt(($('fuSaveTabSelect') || {}).value, 10);
+            if (!(saveTabId > 0)) {
+                showFormError('fuNewError',
+                    'Choose a tab to save this follow-up in — or pick "+ New tab…" to create one.');
+                return;
+            }
+            createTargetTabId = saveTabId;
             var body = withTab(Object.assign({}, client.body, {
                 subject: $('fuSubject').value.trim(),
                 details: $('fuDetails').value.trim(),
                 follow_up_at: $('fuFollowUpAt').value,
-            }), createTargetTabId);
+            }), saveTabId);
             if (!body.subject) { showFormError('fuNewError', 'What they asked for is required.'); return; }
             if (!body.follow_up_at) { showFormError('fuNewError', 'Pick a follow-up time.'); return; }
             var btn = $('fuSaveBtn');
             btn.disabled = true;
             showFormError('fuNewError', '');
-            post('/client-follow-up/api/notes', body).then(function () {
+            post('/client-follow-up/api/notes', body).then(function (data) {
                 bootstrap.Modal.getOrCreateInstance($('fuNewModal')).hide();
-                refresh(true);
+                var savedTabId = (data && data.note && data.note.tab_id) || saveTabId;
+                if (String(savedTabId) !== String(activeTabId)) {
+                    // Saved into a different tab than the one being viewed:
+                    // switch the board to it so the new note is right there.
+                    delete searchByTab[String(savedTabId)];
+                    switchTab(savedTabId);
+                } else {
+                    refresh(true);
+                }
             }).catch(function (e) {
                 showFormError('fuNewError', e.message || 'Failed to save.');
+                // e.g. the chosen tab was deleted elsewhere — rebuild the
+                // "Save in tab" choices from the fresh tab list.
+                if (e && e.status === 404) refresh(true);
             }).then(function () {
                 btn.disabled = false;
             });
