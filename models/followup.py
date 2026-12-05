@@ -1,10 +1,13 @@
 """Client Follow Up — private follow-up notes (fully isolated module).
 
-Notes for clients who visited the shop and asked for something: each note
-carries the client name (plain-text snapshot), what they asked and a
+Notes for clients, contractors, new prospects and any custom categories that
+the allowlisted user creates as **tabs** on the same page.  Every tab is an
+isolated board with its own Pending / Completed cards, counters, search and
+blocking alarm.
+
+Each note carries a name (plain-text snapshot), what they asked for and a
 follow-up time.  Actions: **snooze** (reschedule to a new time) and **mark
-done** / reopen.  The board shows two big cards — Pending / Completed — in
-the same visual language as Tasker.
+done** / reopen.
 
 Isolation rules (same owner rules as Tasker / Payment Promises):
 
@@ -12,8 +15,9 @@ Isolation rules (same owner rules as Tasker / Payment Promises):
 * NO foreign keys to clients or any other AMS domain — the client name is
   snapshotted as plain text (``client_ref_id`` is an optional integer hint,
   deliberately not a foreign key);
+* tabs are strictly isolated from one another via ``client_followup_note.tab_id``;
 * the client combo is a read-only SELECT for suggestions; free text is
-  allowed for brand-new prospects;
+  allowed for brand-new prospects / contractors / custom tabs;
 * only the allowlisted user (``app.services.followup_access``) can read or
   write anything here — every route returns 403 for anyone else.
 
@@ -24,12 +28,43 @@ be dismissed until the note is snoozed or marked done.
 from .__base import *  # noqa
 
 
+class ClientFollowupTab(db.Model):
+    """One isolated tab (board) inside Client Follow Up."""
+
+    __tablename__ = 'client_followup_tab'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(60), nullable=False)
+    # Normalised casefolded name (collapsed whitespace) for duplicate guard.
+    name_key = db.Column(db.String(120), nullable=False, unique=True, index=True)
+    # URL-friendly unique identifier (e.g. 'clients', 'contractors', 'new-clients').
+    slug = db.Column(db.String(80), nullable=False, unique=True, index=True)
+    # Default name-entry mode in the New Note modal: 'list' or 'free'.
+    entry_mode = db.Column(db.String(10), default='free', nullable=False)
+    sort_order = db.Column(db.Integer, default=0, nullable=False, index=True)
+    is_default = db.Column(db.Boolean, default=False, nullable=False)
+
+    created_by = db.Column(db.String(80), nullable=True)
+    created_at = db.Column(db.DateTime, default=pk_model_now, index=True)
+    updated_at = db.Column(db.DateTime, default=pk_model_now, onupdate=pk_model_now)
+
+    notes = db.relationship(
+        'ClientFollowupNote', backref='tab', lazy='select',
+        cascade='all, delete-orphan',
+    )
+
+
 class ClientFollowupNote(db.Model):
-    """One client follow-up note."""
+    """One follow-up note belonging to a single isolated tab."""
 
     __tablename__ = 'client_followup_note'
 
     id = db.Column(db.Integer, primary_key=True)
+    # Owning tab — nullable in DDL so schema._ensure_model_columns() can add
+    # it cleanly to existing SQLite DBs via ALTER TABLE; ensure_tabs() assigns
+    # any legacy NULL row to the default Clients tab.
+    tab_id = db.Column(db.Integer, db.ForeignKey('client_followup_tab.id'),
+                       nullable=True, index=True)
     # Permanent human-facing number, assigned at insert and never changed.
     note_no = db.Column(db.String(20), nullable=False, unique=True, index=True)
 
