@@ -35,6 +35,12 @@
     @media (prefers-reduced-motion: reduce) {
         .dl-chev, .dl-mat-row { transition: none; animation: none; }
     }
+    /* --- Opening / movement / closing strip (date range only) --- */
+    .dl-period-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .dl-period-cell { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; font-size: .85rem; }
+    .dl-period-cell > span:first-child { font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; }
+    .dl-period-cell > span:last-child { font-weight: 700; overflow-wrap: anywhere; }
+    @media (max-width: 575.98px) { .dl-period-strip { grid-template-columns: 1fr; } }
 </style>
 {% macro qty(value) %}{{ "{:,.2f}".format(value or 0).rstrip('0').rstrip('.') }}{% endmacro %}
 {% macro money(value) %}{{ currency_symbol }}{{ "{:,.2f}".format(value or 0) }}{% endmacro %}
@@ -44,11 +50,62 @@
     <p class="text-white-50">Consolidated view of all client financials and material status.</p>
 </div>
 
+<!-- Time filter: as-of snapshot on the To date, movement from the From date -->
+<div class="ledger-panel shadow-sm mb-4">
+    <div class="p-3 p-md-4">
+        <form method="GET" class="row g-3 align-items-end" id="dl-period-form">
+            <div class="col-6 col-md-3">
+                <label class="text-white-50 small fw-bold mb-1" for="dl-date-from">From date</label>
+                <input type="date" id="dl-date-from" name="date_from"
+                       value="{{ period.date_from.isoformat() if period.date_from else '' }}"
+                       class="form-control bg-dark text-white border-secondary">
+            </div>
+            <div class="col-6 col-md-3">
+                <label class="text-white-50 small fw-bold mb-1" for="dl-date-to">To date</label>
+                <input type="date" id="dl-date-to" name="date_to"
+                       value="{{ period.date_to.isoformat() if period.date_to else '' }}"
+                       class="form-control bg-dark text-white border-secondary">
+            </div>
+            <div class="col-12 col-md-4 d-flex gap-2">
+                <button type="submit" class="btn btn-warning fw-bold text-dark">
+                    <i class="bi bi-calendar-range me-2"></i>Apply dates
+                </button>
+                <a href="{{ url_for('decision_ledger') }}" class="btn btn-outline-secondary fw-bold">All time</a>
+            </div>
+            <div class="col-12 col-md-2 text-md-end">
+                <span class="badge {{ 'bg-warning text-dark' if period.has_range else 'bg-secondary' }}">
+                    {{ 'As of ' ~ period.date_to.isoformat() if period.date_to else ('From ' ~ period.date_from.isoformat() if period.date_from else 'All time') }}
+                </span>
+            </div>
+            {% if period.invalid %}
+            <div class="col-12">
+                <p class="text-danger small mb-0">
+                    <i class="bi bi-exclamation-triangle me-1"></i>
+                    Could not read {{ period.invalid|join(' and ') }}; that date was ignored.
+                </p>
+            </div>
+            {% endif %}
+            {% if period.has_range %}
+            <div class="col-12">
+                <p class="text-white-50 small mb-0">
+                    Figures are an <strong class="text-white-50">as-of snapshot</strong> — booked and
+                    delivered are both counted up to the To date, so remaining is what was still owed
+                    on that day. Rows with no readable date are always included, never hidden.
+                </p>
+            </div>
+            {% endif %}
+        </form>
+    </div>
+</div>
+
 <!-- Overall Material Summary -->
 <div class="ledger-panel shadow-sm mb-4">
     <div class="card-header bg-transparent border-bottom border-secondary p-3 p-md-4">
         <h5 class="fw-bold text-white mb-1">Overall Material Summary</h5>
-        <p class="text-white-50 small mb-0">All active clients · unaffected by filters or pagination</p>
+        <p class="text-white-50 small mb-0">
+            {{ 'All active clients' if not period.has_range else 'Every client in scope' }}
+            · unaffected by the client filters or pagination · follows the dates above
+        </p>
     </div>
     <div class="p-3 p-md-4">
         <div class="ledger-summary-grid">
@@ -56,6 +113,24 @@
             <div class="ledger-stat"><div class="ledger-stat-label">Delivered value</div><div class="ledger-stat-value text-success" id="dl-card-delivered">{{ money(overall_totals.dispatched_cost) }}</div></div>
             <div class="ledger-stat"><div class="ledger-stat-label">Remaining value</div><div class="ledger-stat-value text-warning" id="dl-card-remaining">{{ money(overall_totals.remaining_cost) }}</div></div>
         </div>
+        {% if period_totals %}
+        <div class="dl-period-strip mt-3">
+            <div class="dl-period-cell">
+                <span class="text-white-50">Opening <small>(before {{ period.date_from.isoformat() }})</small></span>
+                <span class="text-white">{{ money(period_totals.opening.remaining_cost) }}</span>
+            </div>
+            <div class="dl-period-cell">
+                <span class="text-white-50">Movement in period</span>
+                <span class="{{ 'text-success' if period_totals.movement.remaining_cost >= 0 else 'text-danger' }}">
+                    {{ '+' if period_totals.movement.remaining_cost >= 0 else '−' }}{{ money(period_totals.movement.remaining_cost|abs) }}
+                </span>
+            </div>
+            <div class="dl-period-cell">
+                <span class="text-white-50">Closing <small>({{ period.date_to.isoformat() if period.date_to else 'today' }})</small></span>
+                <span class="text-warning">{{ money(period_totals.closing.remaining_cost) }}</span>
+            </div>
+        </div>
+        {% endif %}
         <p class="text-white-50 small mt-3 mb-0">Gross booking prices before discounts. Delivered is net of booked-material returns (dispatches − returns). Deliveries use allocated booking rates; older unallocated deliveries are estimated using the oldest available booking rates. Remaining value = booked − delivered.</p>
         {% if overall_totals.unpriced_qty > 0 %}<p class="text-warning small mt-2 mb-0">{{ qty(overall_totals.unpriced_qty) }} delivered units have no matching booking quantity and are not priced.</p>{% endif %}
     </div>
@@ -133,6 +208,9 @@
                 <label class="text-white-50 small fw-bold mb-1">Search Client</label>
                 <input type="text" name="q" class="form-control bg-dark text-white border-secondary" placeholder="Name or code..." value="{{ q or '' }}">
             </div>
+            {# Carry the as-of dates through the client filters and pagination. #}
+            <input type="hidden" name="date_from" value="{{ period.date_from.isoformat() if period.date_from else '' }}">
+            <input type="hidden" name="date_to" value="{{ period.date_to.isoformat() if period.date_to else '' }}">
             <div class="col-md-3">
                 <label class="text-white-50 small fw-bold mb-1">Category</label>
                 <select name="category" class="form-select bg-dark text-white border-secondary">
@@ -188,6 +266,12 @@
                     <td><span class="badge bg-secondary">{{ row.client.category }}</span></td>
                     <td class="text-end fw-bold {{ 'text-danger' if row.financial.balance > 0 else 'text-success' }}">
                         {{ "{:,.0f}".format(row.financial.balance) }}
+                        {% if row.opening %}
+                        <div class="small fw-normal text-white-50">
+                            opened {{ "{:,.0f}".format(row.opening.balance) }}
+                            · moved {{ '+' if row.opening.movement >= 0 else '−' }}{{ "{:,.0f}".format(row.opening.movement|abs) }}
+                        </div>
+                        {% endif %}
                     </td>
                     <td>
                         {% if row.materials %}
@@ -227,10 +311,10 @@
         <div class="text-white-50 small">Page {{ page }} of {{ total_pages }}</div>
         <div class="d-flex gap-2">
             {% if page > 1 %}
-            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('decision_ledger', page=page-1, q=q, category=category_filter, balance=balance_filter, per_page=per_page) }}">Prev</a>
+            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('decision_ledger', page=page-1, q=q, category=category_filter, balance=balance_filter, per_page=per_page, date_from=(period.date_from.isoformat() if period.date_from else ''), date_to=(period.date_to.isoformat() if period.date_to else '')) }}">Prev</a>
             {% endif %}
             {% if page < total_pages %}
-            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('decision_ledger', page=page+1, q=q, category=category_filter, balance=balance_filter, per_page=per_page) }}">Next</a>
+            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('decision_ledger', page=page+1, q=q, category=category_filter, balance=balance_filter, per_page=per_page, date_from=(period.date_from.isoformat() if period.date_from else ''), date_to=(period.date_to.isoformat() if period.date_to else '')) }}">Next</a>
             {% endif %}
         </div>
     </div>
