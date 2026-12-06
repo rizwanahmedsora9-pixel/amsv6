@@ -177,6 +177,8 @@ def note_to_dict(note, now=None, tab_name=None):
         'details': note.details or '',
         'follow_up_at': iso(note.follow_up_at),
         'status': note.status,
+        'missed_at': iso(note.missed_at),
+        'missed_reason': note.missed_reason or '',
         'overdue': is_overdue(note, now),
         'alarm_on': bool(note.alarm_on),
         'overdue_since': iso(note.overdue_since),

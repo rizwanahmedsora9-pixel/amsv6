@@ -448,6 +448,19 @@
         </div>
     </div>
 
+    <section class="mb-3 p-3 border rounded" aria-label="Missed follow-up analysis">
+        <strong>Missed / no response analysis</strong>
+        <p class="mb-2 small">Counts flagged follow-up entries, not unique clients. The date is when the current flag was first set. Clearing a flag or permanently deleting its entry removes it from these totals.</p>
+        <div class="d-flex flex-wrap align-items-end gap-2 mb-2">
+            <label>Show <select id="fuMissedFilter" class="form-select"><option value="all">All entries</option><option value="flagged">Flagged only</option></select></label>
+            <label>Flagged from <input id="fuMissedFrom" type="date" class="form-control"></label>
+            <label>Flagged to <input id="fuMissedTo" type="date" class="form-control"></label>
+            <button type="button" class="fu-btn fu-btn-sm" id="fuMissedReset">Clear filters</button>
+        </div>
+        <div id="fuMissedAnalysis" aria-live="polite">Loading analysis…</div>
+        <div class="small text-muted">Dates filter flagged entries only; alarms and original totals are unaffected.</div>
+    </section>
+
     <div class="row g-3">
         <!-- ---------------- PENDING ---------------- -->
         <div class="col-12 col-lg-6">
@@ -481,6 +494,19 @@
         </div>
     </div>
 </div>
+</div>
+
+<div class="modal fade fu-modal" id="fuMissedModal" tabindex="-1" aria-labelledby="fuMissedTitle" aria-hidden="true">
+    <div class="modal-dialog"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="fuMissedTitle">Flag missed follow-up</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-body">
+            <p>This flag does not change the follow-up status or alarm.</p>
+            <label for="fuMissedReason" class="form-label">Reason or observation</label>
+            <textarea id="fuMissedReason" class="form-control" maxlength="1000" rows="4"></textarea>
+            <div id="fuMissedError" class="text-danger mt-2" role="alert" style="display:none"></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="fu-btn" data-bs-dismiss="modal">Cancel</button><button type="button" id="fuMissedSave" class="fu-btn fu-btn-amber">Save flag</button></div>
+    </div></div>
 </div>
 
 <!-- ===================== New Note modal ===================== -->
@@ -684,5 +710,5 @@
     </div>
 </div>
 
-<script src="{{ url_for('static', filename='client_followup.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='client_followup.js') }}?v=4"></script>
 {% endblock %}

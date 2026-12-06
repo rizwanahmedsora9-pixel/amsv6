@@ -332,6 +332,13 @@ def api_board():
         'pending': pending,
         'done': done,
         'overdue': overdue,
+        # Metadata for analysis across tabs; no client-master writes.
+        'missed_analysis': [
+            {'tab_id': n.tab_id, 'missed_at': iso(n.missed_at),
+             'reason': n.missed_reason or ''}
+            for n in ClientFollowupNote.query.filter(
+                ClientFollowupNote.missed_at.isnot(None)).all()
+        ],
         'counts': {
             'pending': len(pending),
             'done': len(done),
@@ -559,3 +566,40 @@ def api_delete(note_id):
     db.session.delete(note)
     db.session.commit()
     return jsonify({'success': True, 'deleted': summary})
+
+
+@client_followup_bp.route('/api/notes/<int:note_id>/missed', methods=['POST'])
+@login_required
+def api_missed(note_id):
+    """Flag, edit or clear a missed-client reason without changing status/time."""
+    guard = require_followup()
+    if guard is not None:
+        return guard
+    payload = _json_dict()
+    note, err = _get_note_or_404(note_id, payload=payload)
+    if err is not None:
+        return err
+    if payload.get('clear') is True:
+        if note.missed_at is None:
+            return error('Note is not flagged.')
+        log_event(note, 'MISSED_CLEARED', note.missed_reason or '')
+        note.missed_at = None
+        note.missed_reason = None
+    else:
+        reason = payload.get('reason')
+        if not isinstance(reason, str) or not reason.strip():
+            return error('Please enter a reason or observation.')
+        reason = reason.strip()
+        if len(reason) > 1000:
+            return error('Reason must be 1000 characters or fewer.')
+        if note.missed_at is None:
+            if note.status != OPEN_STATUS:
+                return error('Only pending notes can be flagged.')
+            note.missed_at = pk_model_now()
+            event = 'MISSED_FLAGGED'
+        else:
+            event = 'MISSED_UPDATED'
+        note.missed_reason = reason
+        log_event(note, event, reason[:300])
+    db.session.commit()
+    return jsonify({'success': True, 'note': note_to_dict(note)})

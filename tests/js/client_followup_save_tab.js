@@ -72,6 +72,7 @@ function boardFor(tid) {
     pending: pending.map(noteDict),
     done: mine.filter((n) => n.status === 'DONE').map(noteDict),
     overdue: [],
+    missed_analysis: notes.filter(n => n.missed_at).map(n => ({tab_id: n.tab_id, missed_at: n.missed_at, reason: n.missed_reason})),
     counts: { pending: pending.length, done: mine.length - pending.length, overdue: 0, total: mine.length },
   };
 }
@@ -124,6 +125,13 @@ function fakeFetch(url, opts) {
     };
     tabs.push(t);
     return resp({ success: true, tab: Object.assign({}, t, { counts: countsFor(t.id) }), tabs: tabsWithCounts() }, 201);
+  }
+  m = u.match(/\/api\/notes\/(\d+)\/missed/);
+  if (m && method === 'POST') {
+    const n = notes.find(n => n.id === parseInt(m[1], 10));
+    if (body.clear) { n.missed_at = null; n.missed_reason = ''; }
+    else { n.missed_at = n.missed_at || '2026-12-05T10:00:00'; n.missed_reason = body.reason; }
+    return resp({success: true, note: noteDict(n)});
   }
   if (u.indexOf('/api/notes') !== -1 && method === 'POST') {
     const t = tabs.find((x) => x.id === body.tab_id);
@@ -288,6 +296,19 @@ async function main() {
   check('board switched to the saved tab', $('fuActiveTabLabel').textContent.indexOf('Designers') !== -1);
   check('pending list shows the saved note subject',
     $('fuPendingBody').textContent.indexOf('Need 300 bags rate') !== -1);
+
+  // Flagging keeps the entry pending; filter and date analysis use the flag date.
+  doc.querySelector('.fu-act-missed').click();
+  await waitFor(() => modalShown('fuMissedModal'), 'flag modal opens');
+  $('fuMissedReason').value = 'Price too high';
+  $('fuMissedSave').click();
+  await waitFor(() => $('fuPendingBody').textContent.indexOf('Price too high') !== -1, 'flag shown');
+  check('flag keeps note pending and displays reason', notes[0].status === 'OPEN' && notes[0].missed_reason === 'Price too high');
+  check('analysis shows current and overall counts', $('fuMissedAnalysis').textContent.indexOf('Current tab: 1') !== -1 && $('fuMissedAnalysis').textContent.indexOf('All tabs: 1') !== -1);
+  $('fuMissedFrom').value = '2026-12-06'; $('fuMissedFrom').dispatchEvent(new window.Event('change'));
+  check('date filter hides earlier flag', $('fuPendingBody').textContent.indexOf('Studio Architect') === -1 && $('fuMissedAnalysis').textContent.indexOf('All tabs: 0') !== -1);
+  $('fuMissedReset').click();
+  check('reset restores flagged note', $('fuPendingBody').textContent.indexOf('Studio Architect') !== -1);
 
   // 5) Rename auto-updates the chooser (and live pending counts show).
   $('fuEditTabBtn').click();

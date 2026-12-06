@@ -28,6 +28,7 @@
     var tabModalMode = 'free';
     var deleteTargetTab = null;
     var deleteRequiresForce = false;
+    var missedTarget = null;
 
     // "Save in tab" chooser inside the New Note modal.  The options are rebuilt
     // from the live tab list (state.tabs) on every render, so tabs created,
@@ -450,10 +451,64 @@
     }
 
     function matches(n) {
+        var from = $('fuMissedFrom').value, to = $('fuMissedTo').value;
+        var only = $('fuMissedFilter').value === 'flagged';
+        var day = (n.missed_at || '').slice(0, 10);
+        if ((only || from || to) && (!day || (from && day < from) || (to && day > to))) return false;
         var term = currentSearchTerm();
         if (!term) return true;
         var hay = [n.note_no, n.client_name, n.subject, n.details].join(' ').toLowerCase();
         return hay.indexOf(term) !== -1;
+    }
+
+    function missedBadge(n) {
+        return n.missed_at ? '<span class="fu-chip">Flagged ' + esc(n.missed_at.slice(0, 10)) + '</span>' : '';
+    }
+    function missedReason(n) {
+        return n.missed_at ? '<div class="fu-details"><strong>Missed reason:</strong> ' + esc(n.missed_reason) + '</div>' : '';
+    }
+    function missedButtons(n) {
+        return '<button type="button" class="fu-btn fu-btn-sm fu-act-missed" data-id="' + n.id + '">' +
+            (n.missed_at ? 'Edit flag' : 'Flag missed') + '</button>' +
+            (n.missed_at ? '<button type="button" class="fu-btn fu-btn-sm fu-act-unflag" data-id="' + n.id + '">Clear flag</button>' : '');
+    }
+    function renderMissedAnalysis() {
+        var from = $('fuMissedFrom').value, to = $('fuMissedTo').value;
+        if (from && to && from > to) {
+            $('fuMissedAnalysis').textContent = 'Start date must be on or before end date.';
+            return;
+        }
+        var all = (state.missed_analysis || []).filter(function (n) {
+            var day = (n.missed_at || '').slice(0, 10);
+            return day && (!from || day >= from) && (!to || day <= to);
+        });
+        var current = all.filter(function (n) { return String(n.tab_id) === String(activeTabId); });
+        function reasons(rows) {
+            var counts = Object.create(null);
+            rows.forEach(function (n) { var r = n.reason || '(No reason)'; counts[r] = (counts[r] || 0) + 1; });
+            var keys = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a] || a.localeCompare(b); });
+            return keys.length ? keys.map(function (k) { return esc(k) + ' (' + counts[k] + ')'; }).join('; ') : 'None';
+        }
+        $('fuMissedAnalysis').innerHTML = '<div><strong>Current tab: ' + current.length + '</strong> — ' + reasons(current) + '</div>' +
+            '<div><strong>All tabs: ' + all.length + '</strong> — ' + reasons(all) + '</div>';
+    }
+    function handleMissedAction(btn) {
+        var id = btn.dataset.id;
+        var note = (state.pending || []).concat(state.done || []).filter(function (n) { return String(n.id) === String(id); })[0];
+        if (!note) return false;
+        if (btn.classList.contains('fu-act-missed')) {
+            missedTarget = {id: id, tabId: note.tab_id};
+            $('fuMissedReason').value = note.missed_reason || '';
+            showFormError('fuMissedError', '');
+            bootstrap.Modal.getOrCreateInstance($('fuMissedModal')).show();
+            return true;
+        }
+        if (btn.classList.contains('fu-act-unflag')) {
+            if (window.confirm('Clear this flag? It will no longer appear in missed analysis.'))
+                act('/client-follow-up/api/notes/' + id + '/missed', withTab({clear: true}, note.tab_id));
+            return true;
+        }
+        return false;
     }
 
     function pendingRow(n) {
@@ -466,17 +521,18 @@
               '<div class="fu-row-top">' +
                 '<span class="fu-no">' + esc(n.note_no) + '</span>' +
                 '<span class="fu-client">' + esc(n.client_name) + '</span>' +
-                snoozeBadge +
+                snoozeBadge + missedBadge(n) +
                 '<span class="' + whenCls + '"><i class="bi bi-clock me-1"></i>' +
                   esc(fmtWhen(n.follow_up_at)) + (n.overdue ? ' — OVERDUE' : '') + '</span>' +
                 '<span class="fu-row-actions">' +
+                  missedButtons(n) +
                   '<button type="button" class="fu-btn fu-btn-sm fu-act-snooze" data-id="' + n.id + '">' +
                     '<i class="bi bi-alarm me-1"></i>Snooze</button>' +
                   '<button type="button" class="fu-btn fu-btn-sm fu-btn-green fu-act-done" data-id="' + n.id + '">' +
                     '<i class="bi bi-check2-circle me-1"></i>Mark Done</button>' +
                 '</span>' +
               '</div>' +
-              '<div class="fu-subject">' + esc(n.subject) + '</div>' +
+              '<div class="fu-subject">' + esc(n.subject) + '</div>' + missedReason(n) +
               (n.details ? '<div class="fu-details">' + esc(n.details) + '</div>' : '') +
             '</div>';
     }
@@ -487,16 +543,17 @@
               '<div class="fu-row-top">' +
                 '<span class="fu-no">' + esc(n.note_no) + '</span>' +
                 '<span class="fu-client">' + esc(n.client_name) + '</span>' +
-                '<span class="fu-when"><i class="bi bi-check2-circle me-1"></i>' +
+                missedBadge(n) + '<span class="fu-when"><i class="bi bi-check2-circle me-1"></i>' +
                   esc(fmtWhen(n.done_at)) + '</span>' +
                 '<span class="fu-row-actions">' +
+                  (n.missed_at ? missedButtons(n) : '') +
                   '<button type="button" class="fu-btn fu-btn-sm fu-act-reopen" data-id="' + n.id + '">' +
                     '<i class="bi bi-arrow-counterclockwise me-1"></i>Reopen</button>' +
                   '<button type="button" class="fu-btn fu-btn-sm fu-btn-red fu-act-delete" data-id="' + n.id + '">' +
                     '<i class="bi bi-trash3 me-1"></i>Delete</button>' +
                 '</span>' +
               '</div>' +
-              '<div class="fu-subject">' + esc(n.subject) + '</div>' +
+              '<div class="fu-subject">' + esc(n.subject) + '</div>' + missedReason(n) +
               (n.details ? '<div class="fu-details">' + esc(n.details) + '</div>' : '') +
             '</div>';
     }
@@ -504,10 +561,12 @@
     function render() {
         renderTabs();
         syncSearchInputToTab();
+        renderMissedAnalysis();
 
         var tab = currentTab();
         var tabLabel = tab ? tab.name : 'this tab';
         var term = currentSearchTerm();
+        var filtering = term || $('fuMissedFilter').value === 'flagged' || $('fuMissedFrom').value || $('fuMissedTo').value;
         var pending = (state.pending || []).filter(matches);
         var done = (state.done || []).filter(matches);
         var c = state.counts || {};
@@ -517,18 +576,18 @@
         $('fucDone').textContent = c.done || 0;
         $('fucOverdue').textContent = c.overdue || 0;
 
-        $('fuPendingCount').textContent = c.pending || 0;
-        $('fuDoneCount').textContent = c.done || 0;
+        $('fuPendingCount').textContent = pending.length;
+        $('fuDoneCount').textContent = done.length;
         $('fuPendingBody').innerHTML = pending.length
             ? pending.map(pendingRow).join('')
             : ('<div class="fu-card-empty">' +
-               (term ? ('No pending notes match in ' + esc(tabLabel) + '.')
+               (filtering ? ('No pending notes match in ' + esc(tabLabel) + '.')
                      : ('No pending follow-ups in ' + esc(tabLabel) + '.')) +
                '</div>');
         $('fuDoneBody').innerHTML = done.length
             ? done.map(doneRow).join('')
             : ('<div class="fu-card-empty">' +
-               (term ? ('No completed notes match in ' + esc(tabLabel) + '.')
+               (filtering ? ('No completed notes match in ' + esc(tabLabel) + '.')
                      : ('Nothing completed yet in ' + esc(tabLabel) + '.')) +
                '</div>');
         $('fuPendingSub').textContent = (c.overdue || 0) > 0
@@ -621,6 +680,7 @@
         state.overdue = [];
         renderTabs();
         syncSearchInputToTab();
+        renderMissedAnalysis();
         $('fucTotal').textContent = state.counts.total || 0;
         $('fucPending').textContent = state.counts.pending || 0;
         $('fucDone').textContent = state.counts.done || 0;
@@ -859,6 +919,7 @@
             var btn = e.target.closest('button');
             if (!btn) return;
             var id = btn.dataset.id;
+            if (handleMissedAction(btn)) return;
             if (btn.classList.contains('fu-act-done')) {
                 doneNote(id, activeTabId);
             } else if (btn.classList.contains('fu-act-snooze')) {
@@ -869,6 +930,7 @@
             var btn = e.target.closest('button');
             if (!btn) return;
             var id = btn.dataset.id;
+            if (handleMissedAction(btn)) return;
             if (btn.classList.contains('fu-act-reopen')) {
                 act('/client-follow-up/api/notes/' + id + '/reopen', withTab({}, activeTabId));
             } else if (btn.classList.contains('fu-act-delete')) {
@@ -921,6 +983,26 @@
                 updateSoundButton();
                 setTimeout(function () { if (!blockerOn()) { s.stop('followup'); updateSoundButton(); } }, 3000);
             });
+        });
+
+        ['fuMissedFilter', 'fuMissedFrom', 'fuMissedTo'].forEach(function (id) {
+            $(id).addEventListener('change', render);
+        });
+        $('fuMissedReset').addEventListener('click', function () {
+            $('fuMissedFilter').value = 'all'; $('fuMissedFrom').value = ''; $('fuMissedTo').value = '';
+            render();
+        });
+        $('fuMissedSave').addEventListener('click', function () {
+            if (!missedTarget) return;
+            var reason = $('fuMissedReason').value.trim();
+            if (!reason) { showFormError('fuMissedError', 'Please enter a reason or observation.'); return; }
+            var btn = this; btn.disabled = true;
+            post('/client-follow-up/api/notes/' + missedTarget.id + '/missed',
+                withTab({reason: reason}, missedTarget.tabId)).then(function () {
+                    bootstrap.Modal.getOrCreateInstance($('fuMissedModal')).hide();
+                    refresh(true);
+                }).catch(function (err) { showFormError('fuMissedError', err.message); })
+                .then(function () { btn.disabled = false; });
         });
 
         // Search (isolated per tab)
