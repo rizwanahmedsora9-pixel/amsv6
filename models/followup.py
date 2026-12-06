@@ -85,6 +85,10 @@ class ClientFollowupNote(db.Model):
     # OPEN (pending card) / DONE (completed card).
     status = db.Column(db.String(20), default='OPEN', nullable=False, index=True)
 
+    # Optional missed-client flag; independent of the pending/completed status.
+    missed_at = db.Column(db.DateTime, nullable=True, index=True)
+    missed_reason = db.Column(db.String(1000), nullable=True)
+
     # Alarm state — recomputed on board reads and actions (no worker needed),
     # so the blocking popup stays consistent without a background sweep.
     alarm_on = db.Column(db.Boolean, default=False, nullable=False)

@@ -680,7 +680,7 @@ def test_save_in_tab_chooser_auto_updates_in_dom(desk, tmp_path):
     if 'SKIP:' in output and result.returncode == 0:
         pytest.skip(output.strip())
     assert result.returncode == 0, output
-    assert '19/19 checks passed' in output, output
+    assert '23/23 checks passed' in output, output
 
 
 # ---------------------------------------------------------------------------
@@ -701,6 +701,37 @@ def test_page_renders_tab_controls_and_modals(desk):
         'id="fuSaveTabSelect"',
         'id="fuSaveTabHint"',
         'Save this follow-up in tab',
-        'client_followup.js?v=3',
+        'client_followup.js?v=4',
     ):
         assert token in html, token
+
+
+def test_missed_flag_analysis_and_lifecycle(desk):
+    app, adnan, clerk, _ = desk
+    tabs = adnan.get('/client-follow-up/api/tabs').get_json()['tabs']
+    first, second = tabs[0]['id'], tabs[1]['id']
+    note = adnan.post('/client-follow-up/api/notes', json=payload(tab_id=first)).get_json()['note']
+    other = adnan.post('/client-follow-up/api/notes', json=payload(tab_id=second)).get_json()['note']
+    url = f"/client-follow-up/api/notes/{note['id']}/missed"
+    assert clerk.post(url, json={'reason': 'No answer'}).status_code == 403
+    assert adnan.post(url, json={'tab_id': second, 'reason': 'No answer'}).status_code == 404
+    assert adnan.post(url, json={'reason': '  '}).status_code == 400
+    assert adnan.post(url, json={'reason': 'x' * 1001}).status_code == 400
+    flagged = adnan.post(url, json={'tab_id': first, 'reason': 'No response'}).get_json()['note']
+    assert flagged['status'] == 'OPEN'
+    assert flagged['follow_up_at'] == note['follow_up_at']
+    assert flagged['missed_reason'] == 'No response' and flagged['missed_at']
+    updated = adnan.post(url, json={'reason': 'Price too high'}).get_json()['note']
+    assert updated['missed_at'] == flagged['missed_at']
+    adnan.post(f"/client-follow-up/api/notes/{other['id']}/missed", json={'reason': 'No response'})
+    board = adnan.get(f'/client-follow-up/api/board?tab_id={first}').get_json()
+    assert len(board['missed_analysis']) == 2
+    assert board['pending'][0]['missed_reason'] == 'Price too high'
+    assert adnan.post(f"/client-follow-up/api/notes/{note['id']}/done").status_code == 200
+    board = adnan.get(f'/client-follow-up/api/board?tab_id={first}').get_json()
+    assert board['done'][0]['missed_at'] == flagged['missed_at']
+    assert adnan.post(url, json={'clear': True}).get_json()['note']['missed_at'] is None
+    assert len(adnan.get('/client-follow-up/api/board').get_json()['missed_analysis']) == 1
+    with app.app_context():
+        events = [e.event for e in ClientFollowupEvent.query.filter_by(note_id=note['id']).all()]
+        assert {'MISSED_FLAGGED', 'MISSED_UPDATED', 'MISSED_CLEARED'} <= set(events)
