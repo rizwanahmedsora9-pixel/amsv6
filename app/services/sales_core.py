@@ -57,6 +57,7 @@ from app.services.time_money import (
     pk_now,
 )
 from app.services.grn_costing import lot_cost_rate
+from app.services.booking_rates import latest_booking_rates
 
 
 # Rebind constants used as bare names
@@ -874,21 +875,8 @@ def _client_booking_unit_price_map(client_name=None, client_code=None):
     if not booking_ids:
         return {}
 
-    latest_price = {}
-    latest_price_dt = {}
-    for item in BookingItem.query.filter(BookingItem.booking_id.in_(booking_ids)).all():
-        raw_mat = (item.material_name or '').strip()
-        key = _material_norm_key(raw_mat)
-        if not key:
-            continue
-        bk = item.booking
-        bk_dt = bk.date_posted if bk and getattr(bk, 'date_posted', None) else None
-        if key not in latest_price_dt or (bk_dt and latest_price_dt[key] and bk_dt > latest_price_dt[key]) or (bk_dt and not latest_price_dt[key]):
-            latest_price_dt[key] = bk_dt
-            latest_price[key] = float(item.price_at_time or 0)
-        elif key not in latest_price:
-            latest_price[key] = float(item.price_at_time or 0)
-    return latest_price
+    items = BookingItem.query.filter(BookingItem.booking_id.in_(booking_ids)).all()
+    return latest_booking_rates(items, _material_norm_key)
 
 
 def _rent_reconciliation_from_items(items, delivery_rent_cost=0, client_name=None, client_code=None):
