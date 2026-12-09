@@ -12,7 +12,6 @@ import os, io, json, re, logging, calendar
 from models import *
 from app.services.api import *  # noqa
 from app.services.financial_ledgers import _client_snapshot_for
-from app.services.booking_rates import latest_booking_rates
 from utils.audit import audit_log
 
 bp = Blueprint('api', __name__)
@@ -50,15 +49,36 @@ def api_client_booking_status(client_code):
         txt = (v or '').strip().lower()
         return re.sub(r'[^a-z0-9]+', '', txt)
 
+    def _fmt_date_short(dt_val):
+        if not dt_val:
+            return ''
+        try:
+            return dt_val.strftime('%Y-%m-%d')
+        except Exception:
+            return str(dt_val)
+
     booked_totals = {}
     material_labels = {}
-    latest_price = {}
+    # Per-material booking lots in FIFO order (oldest first). Used to report
+    # which lot is next to deliver and at which rate, so the sale page shows a
+    # FIFO-correct rate and split (old booking consumed before new).
+    material_lots = {}
+    all_lot_items = []
     if booking_ids:
         items = []
         for idx in range(0, len(booking_ids), 900):
             items.extend(
                 BookingItem.query.filter(BookingItem.booking_id.in_(booking_ids[idx:idx + 900])).all()
             )  # BookingItem doesn't have is_void, parent Booking does
+        # Sort items by booking date/id so FIFO lot order is deterministic.
+        items.sort(
+            key=lambda it: (
+                (it.booking.date_posted if it.booking and getattr(it.booking, 'date_posted', None) else datetime.min),
+                (it.booking.id if it.booking and getattr(it.booking, 'id', None) else 0),
+                it.id or 0,
+            )
+        )
+        all_lot_items = items
         for item in items:
             raw_mat = (item.material_name or '').strip()
             key = _material_key(raw_mat)
@@ -67,7 +87,19 @@ def api_client_booking_status(client_code):
             booked_totals[key] = booked_totals.get(key, 0) + (item.qty or 0)
             if key not in material_labels:
                 material_labels[key] = raw_mat
-        latest_price = latest_booking_rates(items, _material_key)
+            booking = item.booking
+            bill_ref = ''
+            if booking:
+                bill_ref = (booking.manual_bill_no or booking.auto_bill_no or f"BK-{booking.id}")
+            material_lots.setdefault(key, []).append({
+                'booking_item_id': item.id,
+                'booking_id': booking.id if booking else None,
+                'bill_no': bill_ref,
+                'booking_date': _fmt_date_short(booking.date_posted if booking else None),
+                'material': raw_mat,
+                'booked_qty': float(item.qty or 0),
+                'rate': float(item.price_at_time or 0),
+            })
 
     # Get delivered totals from Entry (OUT)
     client_name_norm = (client.name or '').strip().lower()
@@ -101,17 +133,92 @@ def api_client_booking_status(client_code):
             continue
         returned_totals[key] = returned_totals.get(key, 0) + e.qty
 
+    # Actual allocated qty per booking item (source of truth for what was
+    # already delivered against which booking lot).
+    allocated_by_item = {}
+    lot_item_ids = [it.id for it in all_lot_items if it.id]
+    if lot_item_ids:
+        alloc_rows = db.session.query(
+            BookingAllocation.booking_item_id,
+            func.sum(BookingAllocation.qty)
+        ).join(DirectSaleItem).join(DirectSale).filter(
+            BookingAllocation.booking_item_id.in_(lot_item_ids),
+            BookingAllocation.is_void == False,
+            DirectSale.is_void == False
+        ).group_by(BookingAllocation.booking_item_id).all()
+        allocated_by_item = {row[0]: float(row[1] or 0) for row in alloc_rows}
+
     status_data = []
     for key, booked_qty in booked_totals.items():
         delivered_qty = delivered_totals.get(key, 0)
         returned_qty = returned_totals.get(key, 0)
+        net_consumed = max(0.0, float(delivered_qty or 0) - float(returned_qty or 0))
+
+        # Remaining per lot: prefer actual allocation records (exact truth of
+        # which booking was delivered). This keeps the sale-page rate/split
+        # aligned with real allocations even when bookings were backdated.
+        # Fallback: FIFO replay of net delivered qty when no allocations exist,
+        # or when booked returns exist (returns replenish pool beyond the
+        # original allocation records).
+        lots = []
+        has_any_allocation = any((allocated_by_item.get(lot.get('booking_item_id'), 0.0) > 0) for lot in material_lots.get(key, []))
+        has_returns = float(returned_totals.get(key, 0) or 0) > 0
+        if has_any_allocation and not has_returns:
+            for lot in material_lots.get(key, []):
+                lot_booked = float(lot.get('booked_qty') or 0)
+                alloc_qty = float(allocated_by_item.get(lot.get('booking_item_id'), 0.0) or 0)
+                lot_remaining = max(0.0, lot_booked - alloc_qty)
+                if lot_remaining > 0:
+                    lots.append({
+                        'booking_item_id': lot.get('booking_item_id'),
+                        'booking_id': lot.get('booking_id'),
+                        'bill_no': lot.get('bill_no') or '',
+                        'booking_date': lot.get('booking_date') or '',
+                        'booked_qty': lot_booked,
+                        'remaining_qty': lot_remaining,
+                        'rate': float(lot.get('rate') or 0),
+                    })
+        else:
+            # No allocations recorded (legacy/edge case), or returns exist:
+            # fall back to FIFO consumption over delivery totals.
+            remaining_to_consume = net_consumed
+            for lot in material_lots.get(key, []):
+                lot_booked = float(lot.get('booked_qty') or 0)
+                consumed = min(lot_booked, remaining_to_consume) if remaining_to_consume > 0 else 0.0
+                remaining_to_consume = max(0.0, remaining_to_consume - consumed)
+                lot_remaining = max(0.0, lot_booked - consumed)
+                if lot_remaining > 0:
+                    lots.append({
+                        'booking_item_id': lot.get('booking_item_id'),
+                        'booking_id': lot.get('booking_id'),
+                        'bill_no': lot.get('bill_no') or '',
+                        'booking_date': lot.get('booking_date') or '',
+                        'booked_qty': lot_booked,
+                        'remaining_qty': lot_remaining,
+                        'rate': float(lot.get('rate') or 0),
+                    })
+
+        # Next rate = FIFO-next lot with remaining qty (oldest remaining first).
+        # If nothing remains, fall back to the newest lot's rate for reference.
+        fifo_next_rate = 0.0
+        if lots:
+            fifo_next_rate = float(lots[0].get('rate') or 0)
+        else:
+            all_lots = material_lots.get(key, [])
+            if all_lots:
+                fifo_next_rate = float(all_lots[-1].get('rate') or 0)
+
         status_data.append({
             'material': material_labels.get(key, key),
             'booked': booked_qty,
             'delivered': delivered_qty,
             'returned': returned_qty,
             'balance': booked_qty - delivered_qty + returned_qty,
-            'unit_price': latest_price.get(key, 0)
+            'unit_price': fifo_next_rate,
+            # FIFO lot breakdown (oldest remaining first) so the sale page can
+            # split a delivery across bookings/rates when qty spans lots.
+            'fifo_next_rate': fifo_next_rate,
+            'lots': lots,
         })
 
     return jsonify(status_data)
