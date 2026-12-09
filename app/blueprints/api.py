@@ -12,6 +12,7 @@ import os, io, json, re, logging, calendar
 from models import *
 from app.services.api import *  # noqa
 from app.services.financial_ledgers import _client_snapshot_for
+from app.services.booking_rates import latest_booking_rates
 from utils.audit import audit_log
 
 bp = Blueprint('api', __name__)
@@ -52,7 +53,6 @@ def api_client_booking_status(client_code):
     booked_totals = {}
     material_labels = {}
     latest_price = {}
-    latest_price_dt = {}
     if booking_ids:
         items = []
         for idx in range(0, len(booking_ids), 900):
@@ -67,13 +67,7 @@ def api_client_booking_status(client_code):
             booked_totals[key] = booked_totals.get(key, 0) + (item.qty or 0)
             if key not in material_labels:
                 material_labels[key] = raw_mat
-            bk = item.booking
-            bk_dt = bk.date_posted if bk and getattr(bk, 'date_posted', None) else None
-            if key not in latest_price_dt or (bk_dt and latest_price_dt[key] and bk_dt > latest_price_dt[key]) or (bk_dt and not latest_price_dt[key]):
-                latest_price_dt[key] = bk_dt
-                latest_price[key] = float(item.price_at_time or 0)
-            elif key not in latest_price:
-                latest_price[key] = float(item.price_at_time or 0)
+        latest_price = latest_booking_rates(items, _material_key)
 
     # Get delivered totals from Entry (OUT)
     client_name_norm = (client.name or '').strip().lower()
