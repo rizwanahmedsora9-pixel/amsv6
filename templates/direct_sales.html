@@ -1410,6 +1410,7 @@ function removeSaleItemRow(btn) {
 // Global to store booking info
 let currentClientBookings = {};
 let currentClientBookingRates = {};
+let currentClientBookingLots = {}; // FIFO lots per material: [{remaining_qty, rate, bill_no, booking_date}]
 // In-flight coalescing for the two side-panel lookups. Picking a client fires
 // both the combobox `after` hook and the input `change` listener; without this
 // the same /api/client_booking_status and /api/client_financial_summary calls
@@ -1754,11 +1755,63 @@ function updateClientFinancialSummary(clientCode, containerId = 'clientFinancial
         });
 }
 
+function fifoBookingSplit(matKey, qty) {
+    const lots = currentClientBookingLots[matKey];
+    if (!Array.isArray(lots) || !lots.length) return [];
+    let remaining = toNum(qty);
+    const plan = [];
+    for (const lot of lots) {
+        if (remaining <= 0) break;
+        const avail = Math.max(0, toNum(lot.remaining_qty));
+        if (avail <= 0) continue;
+        const take = Math.min(avail, remaining);
+        if (take > 0) {
+            plan.push({
+                take: take,
+                rate: toNum(lot.rate),
+                bill_no: lot.bill_no || '',
+                booking_date: lot.booking_date || '',
+                remaining_qty: avail,
+            });
+            remaining -= take;
+        }
+    }
+    return plan;
+}
+
+function formatFifoSplitLabel(plan) {
+    if (!plan || !plan.length) return '';
+    const sym = (typeof currencySymbol !== 'undefined' && currencySymbol) ? currencySymbol : 'Rs. ';
+    return plan.map(p => `${formatPrecisionInput(p.take)} @ ${sym}${formatPrecisionInput(p.rate)}`).join(' + ');
+}
+
+function fifoBookingCost(matKey, qty, offset) {
+    const lots = currentClientBookingLots[matKey];
+    if (!Array.isArray(lots) || !lots.length) return null;
+    let skip = Math.max(0, toNum(offset));
+    let remaining = Math.max(0, toNum(qty));
+    let cost = 0;
+    let any = false;
+    for (const lot of lots) {
+        if (remaining <= 0) break;
+        let avail = Math.max(0, toNum(lot.remaining_qty));
+        if (skip >= avail) { skip -= avail; continue; }
+        avail -= skip;
+        skip = 0;
+        const take = Math.min(avail, remaining);
+        cost += take * toNum(lot.rate);
+        remaining -= take;
+        any = true;
+    }
+    return any ? cost : null;
+}
+
 function rememberBookingRow(item) {
     const key = materialKey(item.material);
     if (!key) return;
     if (item.balance > 0) currentClientBookings[key] = item.balance;
     currentClientBookingRates[key] = toNum(item.unit_price);
+    if (Array.isArray(item.lots)) currentClientBookingLots[key] = item.lots;
 }
 
 function onSaleClientPicked(code) {
@@ -1778,6 +1831,7 @@ function updateBookingStatus(clientCode, bookingContainerId = 'bookingStatusCont
 
     currentClientBookings = {}; // Reset
     currentClientBookingRates = {}; // Reset
+    currentClientBookingLots = {}; // Reset
     updateClientFinancialSummary(clientCode, financialContainerId);
 
     if (!clientCode) {
@@ -1813,14 +1867,20 @@ function updateBookingStatus(clientCode, bookingContainerId = 'bookingStatusCont
                 if (!key) return;
                 if (item.balance > 0) currentClientBookings[key] = item.balance;
                 currentClientBookingRates[key] = toNum(item.unit_price);
+                if (Array.isArray(item.lots)) currentClientBookingLots[key] = item.lots;
                 // Alias by known material code so picking code or name both match booking
                 knownMaterialNames.forEach((nm) => {
-                    if (materialKey(nm) === key && item.balance > 0) currentClientBookings[materialKey(nm)] = item.balance;
+                    if (materialKey(nm) === key) {
+                        if (item.balance > 0) currentClientBookings[materialKey(nm)] = item.balance;
+                        currentClientBookingRates[materialKey(nm)] = toNum(item.unit_price);
+                        if (Array.isArray(item.lots)) currentClientBookingLots[materialKey(nm)] = item.lots;
+                    }
                 });
                 knownMaterialCodes.forEach((cd) => {
-                    if (item.balance > 0 && (materialKey(cd) === key || String(cd).toLowerCase() === String(item.material || '').toLowerCase())) {
-                        currentClientBookings[materialKey(cd)] = item.balance;
+                    if (materialKey(cd) === key || String(cd).toLowerCase() === String(item.material || '').toLowerCase()) {
+                        if (item.balance > 0) currentClientBookings[materialKey(cd)] = item.balance;
                         currentClientBookingRates[materialKey(cd)] = toNum(item.unit_price);
+                        if (Array.isArray(item.lots)) currentClientBookingLots[materialKey(cd)] = item.lots;
                     }
                 });
             });
@@ -1844,6 +1904,19 @@ function updateBookingStatus(clientCode, bookingContainerId = 'bookingStatusCont
                 const priceLabel = unitPrice > 0
                     ? `${currencySymbol}${unitPrice.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
                     : '--';
+                const lots = Array.isArray(item.lots) ? item.lots : [];
+                let lotHtml = '';
+                if (lots.length > 1) {
+                    lotHtml = `<div class="mt-1 pt-1 border-top border-secondary">
+                        <div class="text-white-50" style="font-size: 0.65rem;">FIFO (old first): ${
+                            lots.map(l => `${formatPrecisionInput(l.remaining_qty)} @ ${currencySymbol}${formatPrecisionInput(l.rate)}${l.bill_no ? ' ('+l.bill_no+')' : ''}`).join(' + ')
+                        }</div>
+                    </div>`;
+                } else if (lots.length === 1 && lots[0].bill_no) {
+                    lotHtml = `<div class="mt-1 pt-1 border-top border-secondary">
+                        <div class="text-white-50" style="font-size: 0.65rem;">From ${lots[0].bill_no} @ ${currencySymbol}${formatPrecisionInput(lots[0].rate)}</div>
+                    </div>`;
+                }
                 html += `
                 <div class="mb-2 p-2 rounded bg-secondary bg-opacity-25 border border-secondary">
                     <div class="d-flex justify-content-between">
@@ -1859,12 +1932,13 @@ function updateBookingStatus(clientCode, bookingContainerId = 'bookingStatusCont
                     </div>
                     <div class="d-flex justify-content-between mt-1">
                         <span class="text-white-50" style="font-size: 0.7rem;">Returned: ${item.returned || 0}</span>
-                        <span class="text-white-50" style="font-size: 0.7rem;">Unit Price</span>
+                        <span class="text-white-50" style="font-size: 0.7rem;">Next FIFO Rate: <span class="text-warning">${priceLabel}</span></span>
                     </div>
                     <div class="d-flex justify-content-between mt-1">
                         <span class="text-white-50" style="font-size: 0.7rem;">Remaining</span>
                         <span class="text-white-50" style="font-size: 0.7rem;">${item.balance}</span>
                     </div>
+                    ${lotHtml}
                 </div>`;
             });
             container.innerHTML = html;
@@ -2089,26 +2163,35 @@ function checkItemBookingStatus(row) {
     
     if (balance > 0) {
         if (currentQty <= balance) {
-            // Fully covered by booking — keep booked unit price visible, do not ask for a new rate
-            if (bookingRate > 0) rateInput.value = formatPrecisionInput(bookingRate);
+            // Fully covered by booking — FIFO: consume oldest booking first.
+            const split = fifoBookingSplit(matKey, currentQty);
+            const splitLabel = formatFifoSplitLabel(split);
+            const firstRate = (split.length > 0) ? toNum(split[0].rate) : bookingRate;
+            if (firstRate > 0) rateInput.value = formatPrecisionInput(firstRate);
             rateInput.readOnly = true;
             rateInput.disabled = false;
             rateInput.removeAttribute('required');
             rateInput.classList.add('text-muted', 'bg-secondary', 'bg-opacity-10');
             if (rateCell) rateCell.classList.add('reserved-only');
             if (reservedBadge) {
-                const rateTxt = bookingRate > 0
-                    ? `Booked @ ${currencySymbol}${formatPrecisionInput(bookingRate)} — no new rate`
-                    : 'Booked — rate already reserved';
+                let rateTxt = '';
+                if (split.length > 1) {
+                    rateTxt = `Booked FIFO: ${splitLabel}`;
+                } else if (firstRate > 0) {
+                    rateTxt = `Booked @ ${currencySymbol}${formatPrecisionInput(firstRate)} — no new rate`;
+                } else {
+                    rateTxt = 'Booked — rate already reserved';
+                }
                 reservedBadge.textContent = rateTxt;
                 reservedBadge.style.display = 'block';
             }
             if (statusBadge) {
                 const remaining = Math.max(0, balance - currentQty);
+                const splitNote = (split.length > 1) ? ` | FIFO: ${splitLabel}` : '';
                 statusBadge.innerHTML = `
                     <span class="badge bg-warning text-dark" style="font-size: 0.65rem;">
                         <i class="bi bi-bookmark-check me-1"></i>
-                        BOOKED | Bal: ${formatPrecisionInput(balance)} | Dispatch: ${formatPrecisionInput(currentQty)} | Remaining: ${formatPrecisionInput(remaining)}
+                        BOOKED | Bal: ${formatPrecisionInput(balance)} | Dispatch: ${formatPrecisionInput(currentQty)} | Remaining: ${formatPrecisionInput(remaining)}${splitNote}
                     </span>`;
             }
         } else {
@@ -2118,13 +2201,25 @@ function checkItemBookingStatus(row) {
             rateInput.disabled = false;
             rateInput.classList.remove('text-muted', 'bg-secondary', 'bg-opacity-10');
             if (rateCell) rateCell.classList.remove('reserved-only');
-            if (reservedBadge) reservedBadge.style.display = 'none';
+            if (reservedBadge) {
+                const split = fifoBookingSplit(matKey, balance);
+                const splitLabel = formatFifoSplitLabel(split);
+                if (split.length > 1) {
+                    reservedBadge.textContent = `Booked FIFO: ${splitLabel} + excess at new rate`;
+                    reservedBadge.style.display = 'block';
+                } else {
+                    reservedBadge.style.display = 'none';
+                }
+            }
             rateInput.title = "Enter price for the " + formatPrecisionInput(currentQty - balance) + " non-booked items (Excess)";
             if (statusBadge) {
                 const excess = Math.max(0, currentQty - balance);
+                const split = fifoBookingSplit(matKey, balance);
+                const splitLabel = formatFifoSplitLabel(split);
+                const splitNote = (split.length > 1) ? ` | FIFO booked: ${splitLabel}` : '';
                 statusBadge.innerHTML = `
                     <span class="badge bg-info text-dark" style="font-size: 0.65rem;">
-                        MIXED | Bal: ${formatPrecisionInput(balance)} | Dispatch: ${formatPrecisionInput(currentQty)} | Remaining: 0 | Excess: ${formatPrecisionInput(excess)}
+                        MIXED | Bal: ${formatPrecisionInput(balance)} | Dispatch: ${formatPrecisionInput(currentQty)} | Remaining: 0 | Excess: ${formatPrecisionInput(excess)}${splitNote}
                     </span>`;
             }
         }
@@ -2237,15 +2332,17 @@ function updateSalePrice(form, source) {
         const isRent = isRentMaterial(material);
 
         const ignoreRow = !!(row.querySelector('.ignore-booking-item') && row.querySelector('.ignore-booking-item').checked);
+        const originalBalance = ignoreRow ? 0 : toNum(currentClientBookings[matKey]);
         let balance = ignoreRow ? 0 : toNum(tempBalances[matKey]);
         let chargeableQty = qty;
         let coveredQty = 0;
+        const usedBefore = Math.max(0, originalBalance - balance);
 
         if (balance > 0) {
             if (qty <= balance) {
                 chargeableQty = 0; // Fully covered by booking
-                tempBalances[matKey] -= qty;
                 coveredQty = qty;
+                tempBalances[matKey] -= qty;
             } else {
                 chargeableQty = qty - balance; // Only charge for excess
                 coveredQty = balance;
@@ -2254,8 +2351,9 @@ function updateSalePrice(form, source) {
         }
 
         if (isRent) {
+            const fifoCost = (coveredQty > 0) ? fifoBookingCost(matKey, coveredQty, usedBefore) : 0;
             const bookingRate = toNum(currentClientBookingRates[matKey]);
-            const bookedPart = coveredQty * bookingRate;
+            const bookedPart = (fifoCost !== null && fifoCost !== undefined) ? fifoCost : (coveredQty * bookingRate);
             const salePart = chargeableQty * price;
             rentChargedToClient += bookedPart + salePart;
         }
@@ -2835,6 +2933,8 @@ function resetAddSaleForm() {
 
     // Clear Booking Status
     currentClientBookings = {};
+    currentClientBookingRates = {};
+    currentClientBookingLots = {};
     const bookingContainer = document.getElementById('bookingStatusContainer');
     if (bookingContainer) {
         bookingContainer.innerHTML = '<p class="text-white-50 text-center mt-5">Select a client to see booked items</p>';

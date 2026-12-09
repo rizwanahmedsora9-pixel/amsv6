@@ -862,6 +862,14 @@ def _merge_delivery_maps(primary_map, secondary_map):
 
 
 def _client_booking_unit_price_map(client_name=None, client_code=None):
+    """Return FIFO-next remaining booking rate per normalized material.
+
+    Uses actual allocations when available (oldest booking first, then by id)
+    so the rate matches the booking lot that will be consumed next. Falls back
+    to FIFO replay of delivery totals when no allocations exist (legacy rows)
+    or when booked returns exist. This keeps rate lookup consistent with the
+    allocation/order rule (old booking before new).
+    """
     client = get_client_by_input((client_code or '').strip() or (client_name or '').strip())
     if not client and client_name:
         norm = (client_name or '').strip().lower()
@@ -875,8 +883,78 @@ def _client_booking_unit_price_map(client_name=None, client_code=None):
     if not booking_ids:
         return {}
 
-    items = BookingItem.query.filter(BookingItem.booking_id.in_(booking_ids)).all()
-    return latest_booking_rates(items, _material_norm_key)
+    items = BookingItem.query.filter(
+        BookingItem.booking_id.in_(booking_ids)
+    ).all()
+    # FIFO order: oldest booking first.
+    items.sort(
+        key=lambda it: (
+            (it.booking.date_posted if it.booking and getattr(it.booking, 'date_posted', None) else datetime.min),
+            (it.booking.id if it.booking and getattr(it.booking, 'id', None) else 0),
+            it.id or 0,
+        )
+    )
+
+    allocated = _booking_allocated_qty_map([it.id for it in items if it.id])
+    lots_by_mat = {}
+    for it in items:
+        key = _material_norm_key(it.material_name)
+        if not key:
+            continue
+        lots_by_mat.setdefault(key, []).append(it)
+
+    # Delivery/return totals for fallback FIFO replay (legacy rows / returns).
+    client_name_norm = (client.name or '').strip().lower()
+    entries = Entry.query.filter(
+        (Entry.client_code == client.code) | (func.lower(func.trim(Entry.client)) == client_name_norm),
+        Entry.is_void == False,  # noqa: E712
+    ).all()
+    delivered_totals = {}
+    returned_totals = {}
+    for e in entries:
+        if e.type == 'OUT':
+            if not (e.nimbus_no == 'Direct Sale' and e.client_category != 'Booking Delivery'):
+                key = _material_norm_key(e.booked_material or e.material)
+                if key:
+                    delivered_totals[key] = delivered_totals.get(key, 0.0) + float(e.qty or 0)
+        elif e.type == 'IN':
+            if e.nimbus_no == 'Material Return' and (e.transaction_category == 'Booked Return' or e.client_category == 'Booked Return'):
+                key = _material_norm_key(e.material)
+                if key:
+                    returned_totals[key] = returned_totals.get(key, 0.0) + float(e.qty or 0)
+
+    result = {}
+    for key, lots in lots_by_mat.items():
+        has_any_allocation = any(float(allocated.get(it.id, 0.0) or 0) > 0 for it in lots)
+        has_returns = float(returned_totals.get(key, 0.0) or 0) > 0
+        chosen = None
+        fallback = None
+        if has_any_allocation and not has_returns:
+            for it in lots:
+                booked_qty = float(it.qty or 0)
+                alloc_qty = float(allocated.get(it.id, 0.0) or 0)
+                remaining = max(0.0, booked_qty - alloc_qty)
+                fallback = float(it.price_at_time or 0)
+                if remaining > 0:
+                    chosen = float(it.price_at_time or 0)
+                    break
+        else:
+            net_consumed = max(0.0, float(delivered_totals.get(key, 0.0) or 0) - float(returned_totals.get(key, 0.0) or 0))
+            remaining_to_consume = net_consumed
+            for it in lots:
+                booked_qty = float(it.qty or 0)
+                consumed = min(booked_qty, remaining_to_consume) if remaining_to_consume > 0 else 0.0
+                remaining_to_consume = max(0.0, remaining_to_consume - consumed)
+                remaining = max(0.0, booked_qty - consumed)
+                fallback = float(it.price_at_time or 0)
+                if remaining > 0:
+                    chosen = float(it.price_at_time or 0)
+                    break
+        if chosen is not None:
+            result[key] = chosen
+        elif fallback is not None:
+            result[key] = fallback
+    return result
 
 
 def _rent_reconciliation_from_items(items, delivery_rent_cost=0, client_name=None, client_code=None):
