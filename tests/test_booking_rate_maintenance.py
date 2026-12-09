@@ -1,4 +1,10 @@
-"""Characterization tests for the legacy rate lookup, not FIFO pricing."""
+"""Characterization tests for booking rate lookup.
+
+`latest_booking_rates()` remains a legacy helper (latest-dated). The
+booking-status API and internal booking-rate map use FIFO-next remaining lot
+(oldest booking first) so the rate matches the lot that will actually be
+consumed.
+"""
 from datetime import datetime
 from types import SimpleNamespace
 import re
@@ -32,7 +38,7 @@ def test_latest_rate_preserves_normalization_null_dates_and_ties():
     assert latest_booking_rates([], _key) == {}
 
 
-def test_booking_status_and_internal_lookup_keep_existing_results(tmp_path, monkeypatch):
+def test_booking_status_and_internal_lookup_use_fifo_next_remaining_rate(tmp_path, monkeypatch):
     from app import create_app
     from app.services.sales_core import _client_booking_unit_price_map
     from models import Booking, BookingItem, Client, Entry, db
@@ -63,9 +69,28 @@ def test_booking_status_and_internal_lookup_keep_existing_results(tmp_path, monk
             client_category='Booking Delivery', nimbus_no='Direct Sale', qty=10,
             is_void=False, date='2026-01-02', time='12:00:00')])
         db.session.commit()
+        new_id = new.id
+        new_item_id = new.items[0].id
+        # FIFO: old lot (10) fully consumed by the 10 delivered; next remaining
+        # lot is the new booking @ 1530.
         assert _client_booking_unit_price_map(client_code='RATE01') == {'cementbag': 1530.0}
     response = web.get('/api/client_booking_status/RATE01')
     assert response.status_code == 200
-    assert response.get_json() == [{'material': 'Cement Bag', 'booked': 30.0,
-                                    'delivered': 10.0, 'returned': 0,
-                                    'balance': 20.0, 'unit_price': 1530.0}]
+    assert response.get_json() == [{
+        'material': 'Cement Bag',
+        'booked': 30.0,
+        'delivered': 10.0,
+        'returned': 0,
+        'balance': 20.0,
+        'unit_price': 1530.0,
+        'fifo_next_rate': 1530.0,
+        'lots': [{
+            'bill_no': f'BK-{new_id}',
+            'booked_qty': 20.0,
+            'booking_date': '2026-01-02',
+            'booking_id': new_id,
+            'booking_item_id': new_item_id,
+            'rate': 1530.0,
+            'remaining_qty': 20.0,
+        }],
+    }]
