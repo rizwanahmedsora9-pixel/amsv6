@@ -1,0 +1,30 @@
+---
+title: SDLC Loop Log (append-only)
+doc_version: 1.0.0
+last_updated: 2026-12-10
+owner: UNVERIFIED
+status: living
+update_triggers: every change to the app
+---
+
+# SDLC Loop Log
+
+Append-only, newest on top. Every change mapped to the phases it traversed.
+
+`Date | Change ID | Title | Phase(s) traversed | Decision & rationale | Docs updated | Files changed | Outcome | By`
+
+| Date | Change ID | Title | Phase(s) traversed | Decision & rationale | Docs updated | Files changed | Outcome | By |
+|------|-----------|-------|--------------------|----------------------|--------------|---------------|---------|-----|
+| 2026-12-10 | CHG-B05 | Tracking DB separation (Tasker/Promises/FollowUp → ams_tracking.db) | Build, Test, Release | Physical isolation so tracking data can never mix with business data; backups merge/restore split | (then SDLC/04, FIXES-2026-12-10) | app/services/tracking_db.py, models/*, tests/test_tracking_db.py | shipped | BACKFILLED |
+| 2026-12-05 | CHG-B04 | Decision ledger time filter fix | Build, Test | operator needs period filtering | (then SDLC) | FIXES-2026-12-05-decision-ledger-time-filter.md | shipped | BACKFILLED |
+| 2026-11-29 | CHG-B03 | Tasker plan-vs-actual + two-cards fixes | Build, Test | board correctness | (then SDLC) | FIXES-2026-11-29-*.md | shipped | BACKFILLED |
+| 2026-11-21/22 | CHG-B02 | Cash-flow master-data & cement-conversion fixes | Build, Test | delete/edit flows must not 500 | (then SDLC) | FIXES-2026-11-21/22-*.md | shipped | BACKFILLED |
+| 2026-11-19 | CHG-B01 | AMS v6 audit remediation release | Discover, Plan, Build, Test, Release | 6 audit findings; integrity detectors + /api permission floor | CHANGELOG_AMSV6.md (root), RELEASE_METADATA.json | multiple | shipped (86/86 chain) | BACKFILLED |
+| 2026-12-10 | CHG-0002 | Verification gates + packaging | Test, Review | Doc system must prove itself before shipping | 00_PROGRESS_LEDGER, CHANGELOG | scripts/check_docs.sh, all docs | PASS | AI agent (Arena) |
+| 2026-12-10 | CHG-0001 | Initial reverse-engineered documentation baseline | Plan, Design | Install living-doc rule first, then study code, then write docs from evidence | all (skeleton) | AGENTS.md, CLAUDE.md, sdlc-software-development-loop-cycle/** | in progress | AI agent (Arena) |
+
+## Change History (append-only)
+
+| Date | Change | By | Related CHANGELOG entry |
+|------|--------|----|-------------------------|
+| 2026-12-10 | Log created | AI agent (Arena) | CHG-0001 |
