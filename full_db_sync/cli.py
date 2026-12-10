@@ -68,6 +68,10 @@ def _summarize(report: dict, verbose: bool = False) -> str:
             lines.append(f"    - {name}")
     if report.get("count_mismatches"):
         lines.append(f"count mismatches : {report['count_mismatches']}")
+    if report.get("tracking"):
+        tracking = report["tracking"]
+        if isinstance(tracking, dict) and tracking.get("tables"):
+            lines.append(f"tracking tables  : {tracking['tables']}")
     if report.get("issues"):
         lines.append(f"issues          : {report['issues']}")
     if verbose and report.get("tables"):
@@ -96,6 +100,7 @@ def _cmd_export(a) -> int:
             out_path=a.out,
             overwrite=a.overwrite,
             meta_extra={"requested_by": "cli"},
+            tracking_db_path=a.tracking_db or None,
         )
     except FullDbSyncError as e:
         print(f"ERROR: {e}")
@@ -118,6 +123,7 @@ def _cmd_clean(a) -> int:
             backup=not a.no_backup,
             backup_dir=a.backup_dir,
             include_users=not a.keep_users,
+            tracking_db_path=a.tracking_db or None,
         )
     except FullDbSyncError as e:
         print(f"ERROR: {e}")
@@ -138,6 +144,7 @@ def _cmd_import(a) -> int:
             backup_dir=a.backup_dir,
             include_users=not a.keep_users,
             require_sidecar=not a.allow_no_sidecar,
+            tracking_db_path=a.tracking_db or None,
         )
     except FullDbSyncError as e:
         print(f"ERROR: {e}")
@@ -169,6 +176,10 @@ def main(argv=None) -> int:
     ex.add_argument("--db", required=True, help="source sqlite database (e.g. the app runtime DB)")
     ex.add_argument("--out", default="", help="output .amsdb path (default: next to the source)")
     ex.add_argument("--overwrite", action="store_true")
+    sp.add_argument("--tracking-db", default="",
+                    help="tracking database file (Tasker / Payment Promises / "
+                         "Client Follow Up); default: ams_tracking.db beside the database")
+
     add_common(ex)
     ex.set_defaults(func=_cmd_export)
 
@@ -185,6 +196,9 @@ def main(argv=None) -> int:
     cl.add_argument("--backup-dir", default="")
     cl.add_argument("--keep-users", action="store_true",
                     help="do not delete user / user_login_session rows")
+    cl.add_argument("--tracking-db", default="",
+                    help="tracking database file (Tasker / Payment Promises / "
+                         "Client Follow Up); default: ams_tracking.db beside the database")
     cl.add_argument("--confirm", action="store_true", required=True,
                     help="required: this wipes the database")
     add_common(cl)
@@ -202,6 +216,9 @@ def main(argv=None) -> int:
                     help="import a plain .db source even without its "
                          "RESULT: PASS .report.txt sidecar (you verified it "
                          "yourself; .amsdb snapshots are always exempt)")
+    im.add_argument("--tracking-db", default="",
+                    help="tracking database file (Tasker / Payment Promises / "
+                         "Client Follow Up); default: ams_tracking.db beside the database")
     im.add_argument("--confirm", action="store_true", required=True,
                     help="required: this replaces the target data")
     add_common(im)

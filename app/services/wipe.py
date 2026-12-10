@@ -505,6 +505,20 @@ def _wipe_dataset_preview_map():
         'fbm_rental_items': {'label': 'Rental Inventory', 'tables': ['fbm_rental_item', 'fbm_rental'], 'queries': [('fbm_rental_item', q(FBMRentalItem)), ('linked fbm_rental', lambda: FBMRental.query.filter(FBMRental.item_id.isnot(None)))]},
         'fbm_rental_clients': {'label': 'Rental Customers', 'tables': ['fbm_client', 'fbm_rental'], 'queries': [('fbm_client', q(FBMClient)), ('linked fbm_rental', lambda: FBMRental.query.filter(FBMRental.client_id.isnot(None)))]},
         'fbm_rentals': {'label': 'Rental Agreements', 'tables': ['fbm_rental'], 'queries': [('fbm_rental', q(FBMRental))]},
+        # Conversation tracking (isolated tracking database): Tasker, Payment
+        # Promises and Client Follow Up.
+        'tracking': {
+            'label': 'Tasker · Payment Promises · Client Follow Up',
+            'tables': ['tasker_task', 'tasker_item', 'tasker_event', 'tasker_deadline_reset',
+                       'tasker_cleanup_log', 'tasker_setting', 'payment_promise',
+                       'payment_promise_event', 'client_followup_tab', 'client_followup_note',
+                       'client_followup_event'],
+            'queries': [('tasker_task', q(TaskerTask)), ('tasker_item', q(TaskerItem)),
+                        ('tasker_event', q(TaskerEvent)), ('payment_promise', q(PaymentPromise)),
+                        ('payment_promise_event', q(PaymentPromiseEvent)),
+                        ('client_followup_note', q(ClientFollowupNote)),
+                        ('client_followup_event', q(ClientFollowupEvent))],
+        },
     }
 
 

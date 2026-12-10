@@ -54,6 +54,10 @@ def _target_db_path() -> str:
     return str(current_app.config.get("APP_DB_PATH") or "")
 
 
+def _tracking_db_path() -> str:
+    return str(current_app.config.get("TRACKING_DB_PATH") or "")
+
+
 def _snapshot_dir() -> Path:
     base = Path(current_app.instance_path) / "migration"
     base.mkdir(parents=True, exist_ok=True)
@@ -223,6 +227,7 @@ def full_db_export():
                 "requested_by": getattr(current_user, "username", None) or "admin",
                 "host": request.host,
             },
+            tracking_db_path=_tracking_db_path() or None,
         )
     except Exception as e:
         flash(f"Full database export failed: {e}", "danger")
@@ -351,6 +356,7 @@ def full_db_import():
             backup_dir=_snapshot_dir(),
             include_users=True,
             require_sidecar=False,
+            tracking_db_path=_tracking_db_path() or None,
         )
         # The engine rewrote the SQLite file with raw sqlite3, bypassing the
         # ORM. Drop the stale SQLAlchemy session so the next query (audit

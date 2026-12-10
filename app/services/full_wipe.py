@@ -33,6 +33,7 @@ from sqlalchemy.sql.ddl import sort_tables_and_constraints
 
 from models import BillCounter, db
 from app.services.constants import AUTO_BILL_NS_DEFAULT
+from app.services.tracking_db import TRACKING_TABLES, wipe_tracking_rows
 
 LOG = logging.getLogger('wipe')
 
@@ -45,6 +46,9 @@ FULL_WIPE_TARGETS = frozenset({
     'cash_flow_entries', 'cash_flow_categories', 'daily_reconciliation',
     'cash_reconciliation_data', 'cash_reconciliation_audit', 'cash_drawer_entries',
     'cash_drawer_categories', 'fbm_rentals', 'fbm_rental_clients', 'fbm_rental_items',
+    # Conversation tracking (Tasker, Payment Promises, Client Follow Up):
+    # wiped with everything else — they never survive a full reset.
+    'tracking',
 })
 
 BUSINESS_TABLES = frozenset({
@@ -202,8 +206,14 @@ def _wipe_once(session):
 
     inspector = inspect(conn)
     present = set(inspector.get_table_names()) - {'sqlite_sequence'}
-    unknown = present - BUSINESS_TABLES - PRESERVED_TABLES
-    names = BUSINESS_TABLES & present
+    # The three tracking modules (Tasker, Payment Promises, Client Follow Up)
+    # normally live in their own database file and are wiped through their
+    # session models below.  An embedded copy left behind by an older
+    # installation (or a hand-restored pre-separation backup) is data too and
+    # must be wiped here instead of being reported as an unknown table.
+    tracking_names = frozenset(TRACKING_TABLES)
+    unknown = present - BUSINESS_TABLES - PRESERVED_TABLES - tracking_names
+    names = (BUSINESS_TABLES | tracking_names) & present
 
     # An extension table may be unrelated to the reset. Preserve it, but never
     # let ON DELETE CASCADE/SET NULL mutate any unclassified or system table.
@@ -265,6 +275,10 @@ def _wipe_once(session):
                 'repopulated while wiping (a database trigger re-inserts it). '
                 'No changes were saved — contact support.'
             )
+    # The tracking modules' own database file is a second store: clear it in
+    # the caller's transaction so "wipe everything" can never leave the three
+    # conversation-tracking boards populated (owner rule 2026-12-10).
+    wipe_tracking_rows(s)
     return sorted(unknown)
 
 

@@ -70,7 +70,7 @@ def _default_scope_context():
 
 
 def _full_raw_tables_for_scope(scope_ctx):
-    return [t for t in db.metadata.sorted_tables if t.name not in FULL_RAW_EXCLUDE_TABLES]
+    return [t for t in all_sorted_tables() if t.name not in FULL_RAW_EXCLUDE_TABLES]
 
 
 def _scope_table_select(table, scope_ctx):

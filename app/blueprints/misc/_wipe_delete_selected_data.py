@@ -543,6 +543,19 @@ def delete_selected_data():
             _tq(FBMRentalItem).delete()
             deleted_info.append('Rental Inventory Items')
 
+        # Conversation tracking (Tasker, Payment Promises, Client Follow Up).
+        # These three modules keep their data in a separate tracking database;
+        # wiping them here covers both that store and any embedded legacy
+        # copies, in the same transaction as the rest of the wipe.
+        if 'tracking' in targets:
+            from app.services.tracking_db import TRACKING_TABLES, wipe_tracking_rows
+            wipe_tracking_rows(db.session)
+            # Legacy installs may still carry embedded copies in the main DB —
+            # drop them through the same transaction (no second connection).
+            for _tracking_table in TRACKING_TABLES:
+                db.session.execute(text(f'DROP TABLE IF EXISTS "{_tracking_table}"'))
+            deleted_info.append('Tasker · Payment Promises · Client Follow Up')
+
         # NEW TARGETS: Account Management
         if 'account_categories' in targets:
             _tq(Account).update({'category': 'cash'}, synchronize_session=False)
