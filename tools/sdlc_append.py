@@ -67,6 +67,8 @@ def main(argv=None) -> int:
 
     append_entry(MASTER, entry, dry_run=args.dry_run)
     for name in files:
+        if (SDLC / name).resolve() == MASTER.resolve():
+            continue  # master already got the entry above; never double-append
         append_entry(SDLC / name, entry, dry_run=args.dry_run)
 
     print("\nReviewer checklist:")
