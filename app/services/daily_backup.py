@@ -402,6 +402,20 @@ def create_daily_backup(app, *, reason: str = "scheduled") -> dict:
             finally:
                 destination.close()
                 source.close()
+            # Fold the separate tracking-database tables (Tasker, Payment
+            # Promises, Client Follow Up) into the copy: the emailed /
+            # downloaded backup file stays one self-contained database and
+            # carries the conversation-tracking modules too.
+            try:
+                from app.services.tracking_db import merge_tracking_tables, tracking_db_path
+                merge_tracking_tables(staged_db, tracking_db_path(app))
+            except Exception:
+                LOG.exception("Could not fold tracking tables into the daily backup copy")
+                raise DailyBackupError(
+                    "The tracking database could not be included in the daily "
+                    "backup. No backup was written — retry, and contact support "
+                    "if it keeps failing."
+                )
             # One self-contained file before any validation/publication.
             try:
                 _seal_rollback_journal(staged_db)

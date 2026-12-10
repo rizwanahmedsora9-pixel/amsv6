@@ -3,6 +3,7 @@ from .__base import db, pk_model_now
 
 
 class PaymentPromise(db.Model):
+    __bind_key__ = 'tracking'
     __tablename__ = 'payment_promise'
     id = db.Column(db.Integer, primary_key=True)
     party_name = db.Column(db.String(160), nullable=False)
@@ -20,6 +21,7 @@ class PaymentPromise(db.Model):
 
 
 class PaymentPromiseEvent(db.Model):
+    __bind_key__ = 'tracking'
     __tablename__ = 'payment_promise_event'
     id = db.Column(db.Integer, primary_key=True)
     promise_id = db.Column(db.Integer, db.ForeignKey('payment_promise.id'), nullable=False, index=True)

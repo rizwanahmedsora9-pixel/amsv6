@@ -276,7 +276,7 @@ def _tables_in_fk_order(tables):
     SQLAlchemy's ``sorted_tables`` already encodes the FK DAG.
     """
     wanted = {table.name: table for table in tables}
-    return [table for table in db.metadata.sorted_tables if table.name in wanted]
+    return [table for table in all_sorted_tables() if table.name in wanted]
 
 
 def _remember_import_report(report_name, report_meta):

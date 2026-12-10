@@ -68,6 +68,19 @@ def create_app(test_config: dict | None = None) -> Flask:
         db_path=Path(db_path),
         journal_mode=journal_mode,
     )
+
+    # The three conversation-tracking modules (Tasker, Payment Promises,
+    # Client Follow Up) live in their own SQLite file so their data can never
+    # mix with the business database.  Backups merge the tables into the
+    # single artifact again; wipes clear both stores; restores split them
+    # back out (see app/services/tracking_db.py).
+    from app.services.tracking_db import default_tracking_db_path, ensure_tracking_runtime
+
+    tracking_db_path = os.environ.get("TRACKING_DB_PATH") or str(
+        default_tracking_db_path(db_path)
+    )
+    Path(tracking_db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+    ensure_tracking_runtime(tracking_db_path, journal_mode=journal_mode)
     snapshot_path = Path(
         os.environ.get("DB_HEALTH_SNAPSHOT_PATH")
         or str(Path(db_path).parent / "health_snapshot.json")
@@ -126,6 +139,11 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.config.update(
         SECRET_KEY=secret,
         SQLALCHEMY_DATABASE_URI=f"sqlite:///{db_path}",
+        # Separate SQLite file for the conversation-tracking modules (Tasker /
+        # Payment Promises / Client Follow Up) — physically isolated from all
+        # other data; carried inside every backup artifact.
+        SQLALCHEMY_BINDS={"tracking": f"sqlite:///{tracking_db_path}"},
+        TRACKING_DB_PATH=tracking_db_path,
         AMS_SCHEMA_VERSION=app_schema_version,
         APP_DB_PATH=db_path,
         AMS_V44_SCHEMA_PATH=str(root / "v44" / "SCHEMA_v4_4.sql"),
@@ -226,8 +244,10 @@ def create_app(test_config: dict | None = None) -> Flask:
     # connection so future lifecycle regressions fail transactionally instead
     # of accumulating silent dangling rows.
     with app.app_context():
-        engine = db.engine
-        if engine.dialect.name == "sqlite" and not getattr(engine, "_ams_fk_listener", False):
+        for _bind_key, engine in db.engines.items():
+            if engine.dialect.name != "sqlite" or getattr(engine, "_ams_fk_listener", False):
+                continue
+
             @event.listens_for(engine, "connect")
             def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
                 cursor = dbapi_connection.cursor()
@@ -349,7 +369,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                     _ensure_loan_party_two_way_schema,
                     _ensure_model_columns,
                 )
+                from app.services.tracking_db import migrate_embedded_tracking_tables
+
                 db.create_all()
+                migrate_embedded_tracking_tables()
                 _ensure_model_columns()
                 _ensure_loan_party_two_way_schema()
                 try:

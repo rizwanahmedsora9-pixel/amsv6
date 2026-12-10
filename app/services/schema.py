@@ -107,35 +107,68 @@ def _ensure_user_password_column():
 
 
 def _ensure_model_columns():
-    """Add any missing columns declared in models but missing in the DB."""
+    """Add any missing columns declared in models but missing in the DB.
+
+    Bind-aware: each model table is checked on its own engine, so the
+    tracking modules' tables (separate ``tracking`` database file) are
+    upgraded there and never ALTERed against the main database.
+    """
     from sqlalchemy import String, Integer, Float, Date, DateTime, Boolean, Text, BigInteger, Numeric
 
-    try:
-        for table in db.metadata.sorted_tables:
-            rows = db.session.execute(text(f"PRAGMA table_info('{table.name}')")).fetchall()
+    def _sql_type(coltype):
+        sqltype = 'VARCHAR(200)'
+        if isinstance(coltype, (String, Text)):
+            sqltype = 'VARCHAR(200)'
+        elif isinstance(coltype, BigInteger) or str(coltype).upper().startswith('BIGINT'):
+            sqltype = 'BIGINT'
+        elif isinstance(coltype, (Integer, Boolean)) or str(coltype) == 'BOOLEAN':
+            sqltype = 'INTEGER'
+        elif isinstance(coltype, (Float, Numeric)):
+            sqltype = 'REAL'
+        elif isinstance(coltype, Date):
+            sqltype = 'DATE'
+        elif isinstance(coltype, DateTime):
+            sqltype = 'DATETIME'
+        return sqltype
+
+    def _ensure_on(exec_execute, exec_commit, tables):
+        for table in tables:
+            rows = exec_execute(text(f"PRAGMA table_info('{table.name}')")).fetchall()
             existing_cols = [r[1] for r in rows]
+            if not existing_cols:
+                continue  # table lives on another bind (or is not created yet)
             for col in table.columns:
                 if col.name not in existing_cols:
-                    coltype = col.type
-                    sqltype = 'VARCHAR(200)'
-                    if isinstance(coltype, (String, Text)):
-                        sqltype = 'VARCHAR(200)'
-                    elif isinstance(coltype, BigInteger) or str(coltype).upper().startswith('BIGINT'):
-                        sqltype = 'BIGINT'
-                    elif isinstance(coltype, (Integer, Boolean)) or str(coltype) == 'BOOLEAN':
-                        sqltype = 'INTEGER'
-                    elif isinstance(coltype, (Float, Numeric)):
-                        sqltype = 'REAL'
-                    elif isinstance(coltype, Date):
-                        sqltype = 'DATE'
-                    elif isinstance(coltype, DateTime):
-                        sqltype = 'DATETIME'
-
                     try:
-                        db.session.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {col.name} {sqltype};"))
+                        exec_execute(text(
+                            f"ALTER TABLE {table.name} ADD COLUMN {col.name} {_sql_type(col.type)};"
+                        ))
                     except Exception:
-                        db.session.rollback()
-        db.session.commit()
+                        exec_commit(rollback=True)
+
+    try:
+        # Flask-SQLAlchemy keeps one MetaData per bind: db.metadata holds only
+        # the default bind, db.metadatas maps bind key -> metadata.
+        for bind_key, metadata in db.metadatas.items():
+            tables = metadata.sorted_tables
+            if not tables:
+                continue
+            if not bind_key:
+                # Default bind — the historical session path.
+                _ensure_on(
+                    lambda stmt: db.session.execute(stmt),
+                    lambda rollback=False: db.session.rollback() if rollback else db.session.commit(),
+                    tables,
+                )
+                db.session.commit()
+            else:
+                engine = db.engines.get(bind_key)
+                if engine is None:
+                    continue
+                with engine.begin() as conn:
+                    def _exec(stmt, _conn=conn):
+                        return _conn.execute(stmt)
+                    _ensure_on(_exec, lambda rollback=False: None, tables)
     except Exception:
         db.session.rollback()
 
@@ -1293,6 +1326,18 @@ def _release_stale_system_locks():
 
 def _bootstrap_database():
     db.create_all()
+    # Legacy single-file installs (and main files restored by hand from old
+    # backups) may still carry the tracking modules' tables inside the main
+    # database.  Move them into the separate tracking database file before
+    # anything reads or wipes data.
+    try:
+        from app.services.tracking_db import migrate_embedded_tracking_tables
+        migrate_embedded_tracking_tables()
+    except Exception:
+        logging.getLogger('app').exception(
+            'Failed to migrate embedded tracking tables into the tracking database'
+        )
+        raise
     try:
         _release_stale_system_locks()
     except Exception:

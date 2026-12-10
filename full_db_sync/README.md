@@ -48,6 +48,14 @@ Write commands (`clean`, `import`) require `--confirm`.
   including users. `migration_history` and `schema_version` describe the
   target's physical schema and are never replaced by import. `--keep-users`
   excludes user rows; append keeps existing rows with the same primary keys.
+* **Tracking database (Tasker / Payment Promises / Client Follow Up)**: these
+  three conversation-tracking modules live in a separate `ams_tracking.db`
+  file beside the main database. Export folds their tables into the snapshot,
+  so one `.amsdb` carries the complete state again; import loads them back
+  into the tracking file (`clean_replace` replaces it, `append` adds missing
+  rows) and keeps them out of the main database. `clean` wipes them too.
+  Pass `--tracking-db` to point at a non-standard location; otherwise
+  `ams_tracking.db` next to the database is picked up automatically.
 * **Older snapshots**: known missing fields get explicit defaults. When
   `entry_seq` is absent, existing records receive permanent sequence numbers
   in original ID order, matching migration 0016. Append gives numbers only to
