@@ -48,6 +48,21 @@ import_export_bp = Blueprint('import_export', __name__)
 PK_TZ = ZoneInfo('Asia/Karachi')
 _WIPE_BACKUP_ENABLED = False
 _AUTO_BACKUP_ENABLED = False
+
+
+def all_sorted_tables():
+    """Every declared table across all binds, parents before children.
+
+    Flask-SQLAlchemy keeps one MetaData per bind key: ``db.metadata`` covers
+    only the main database, while the tracking modules (Tasker, Payment
+    Promises, Client Follow Up) declare their tables on the ``tracking``
+    bind.  Full-raw XLSX export/import must see ALL of them, so their data
+    travels in backups and comes back on restore like before.
+    """
+    tables = []
+    for metadata in db.metadatas.values():
+        tables.extend(metadata.sorted_tables)
+    return tables
 # Wipe never deletes these. Backup/restore DOES include users so a restore
 # puts managers back exactly as they were before the wipe.
 WIPE_PROTECTED_TABLES = {

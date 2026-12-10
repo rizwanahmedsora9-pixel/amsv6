@@ -258,6 +258,20 @@ def create_backup(app, *, reason: str = "scheduled") -> dict:
             finally:
                 destination.close()
                 source.close()
+            # The three tracking modules (Tasker, Payment Promises, Client
+            # Follow Up) live in a separate database file at runtime; fold
+            # their tables back into the artifact so one backup carries the
+            # complete state and a restore can split it out again.
+            try:
+                from app.services.tracking_db import merge_tracking_tables, tracking_db_path
+                merge_tracking_tables(destination_db, tracking_db_path(app))
+            except Exception:
+                LOG.exception("Could not fold tracking tables into the backup copy")
+                raise MaintenanceError(
+                    "The tracking database could not be included in the backup. "
+                    "No backup was published — retry, and contact support if it "
+                    "keeps failing."
+                )
             db_report = _validate_sqlite(destination_db)
             upload_records = _copy_uploads(upload_root, staging / "uploads")
             manifest = {
@@ -344,6 +358,19 @@ def cleanup_owned_temp(app, *, older_than_seconds: int | None = None) -> list[st
     return removed
 
 
+def _restore_tracking_state(app, backup_db_file: Path) -> dict:
+    """Split the tracking tables of a restored backup back into their own file.
+
+    The three conversation-tracking modules are folded into every backup
+    artifact; restoring must separate them again so the live database stays
+    split.  The backup defines the complete state: tracking tables absent
+    from the backup leave the tracking database empty.
+    """
+    from app.services.tracking_db import split_tracking_tables, tracking_db_path
+
+    return split_tracking_tables(backup_db_file, tracking_db_path(app), missing="clear")
+
+
 def restore_backup(app, backup_path: str | Path) -> dict:
     """Validate, safety-backup, restore, verify, and roll back on failure.
 
@@ -374,6 +401,12 @@ def restore_backup(app, backup_path: str | Path) -> dict:
             live.close()
             source.close()
         _validate_sqlite(live_db, expected_tables=expected)
+        # Separate the folded-in tracking tables (Tasker, Payment Promises,
+        # Client Follow Up) back into their own database file — the restore
+        # brings them back, and they stay isolated from the business data.
+        # The split runs on the LIVE file: that is where the embedded copies
+        # now live and must be removed from.
+        _restore_tracking_state(app, live_db)
 
         # Uploads are published with directory renames only after DB validation.
         incoming_uploads = staged / "uploads"
@@ -398,6 +431,10 @@ def restore_backup(app, backup_path: str | Path) -> dict:
                 live.close()
                 previous.close()
             _validate_sqlite(live_db)
+            # The safety backup is a merged artifact too: put the pre-restore
+            # tracking state back where the app expects it (again from the
+            # live file, whose embedded copies come from the safety backup).
+            _restore_tracking_state(app, live_db)
             if old_uploads.exists():
                 shutil.rmtree(upload_root, ignore_errors=True)
                 os.replace(old_uploads, upload_root)

@@ -52,7 +52,7 @@ def _detect_transfer_workbook_kind(file_bytes):
         return meta_kind
 
     sheets = set(xls.sheet_names or [])
-    full_raw_sheets = {t.name[:31] for t in db.metadata.sorted_tables if t.name not in FULL_RAW_EXCLUDE_TABLES}
+    full_raw_sheets = {t.name[:31] for t in all_sorted_tables() if t.name not in FULL_RAW_EXCLUDE_TABLES}
     master_sheets = set(MASTER_ALL_SHEETS)
     full_raw_hits = len(sheets.intersection(full_raw_sheets))
     master_hits = len(sheets.intersection(master_sheets))

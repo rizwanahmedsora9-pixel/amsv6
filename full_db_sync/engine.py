@@ -23,6 +23,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
+from .tracking import (
+    TRACKING_TABLES,
+    append_tracking_tables,
+    discover_tracking_db,
+    drop_tracking_tables,
+    merge_tracking_tables,
+    split_tracking_tables,
+    tracking_row_counts,
+    wipe_tracking_tables,
+)
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -56,6 +67,15 @@ _LEGACY_DEFAULTS = {
 _AMS_PROBE_TABLES = ("user", "client", "entry")
 
 _BATCH_SIZE = 5000
+
+_TRACKING_TABLE_SET = frozenset(TRACKING_TABLES)
+
+
+def _resolve_tracking_db(explicit, beside) -> Optional[Path]:
+    """The tracking database file for *beside*: explicit path, else discovered."""
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    return discover_tracking_db(beside)
 
 
 class FullDbSyncError(Exception):
@@ -282,7 +302,8 @@ def backup_database(db_path: Path, backup_dir=None,
 # Export (make a snapshot)
 # ---------------------------------------------------------------------------
 def export_snapshot(source_db_path, out_path=None, *, overwrite: bool = False,
-                    meta_extra: Optional[dict] = None) -> dict:
+                    meta_extra: Optional[dict] = None,
+                    tracking_db_path=None) -> dict:
     """Copy *source_db_path* into a portable ``.amsdb`` SQLite snapshot.
 
     Returns a report dict with ``ok``, ``out_path``, per-table row counts,
@@ -320,6 +341,21 @@ def export_snapshot(source_db_path, out_path=None, *, overwrite: bool = False,
     finally:
         dcon.close()
         scon.close()
+
+    # Fold the runtime-separate tracking database (Tasker, Payment Promises,
+    # Client Follow Up) into the snapshot so one artifact carries the full
+    # state again; imports split the tables back out into their own file.
+    tracking_src = _resolve_tracking_db(tracking_db_path, src)
+    tracking_counts: Dict[str, int] = {}
+    if tracking_src and tracking_src.is_file() and tracking_src.resolve() != out.resolve():
+        tracking_counts = merge_tracking_tables(out, tracking_src)
+        if tracking_counts:
+            # Recount from the merged file so snapshot metadata parity holds.
+            scon = _open(out, mode="ro")
+            try:
+                counts = table_rows(scon)
+            finally:
+                scon.close()
 
     # Append self-describing metadata.
     meta = {
@@ -388,6 +424,7 @@ def export_snapshot(source_db_path, out_path=None, *, overwrite: bool = False,
         "bytes": out.stat().st_size,
         "tables": counts,
         "total_rows": sum(counts.values()),
+        "tracking": tracking_counts,
         "integrity": "ok",
     }
 
@@ -445,7 +482,8 @@ def verify_snapshot(db_path, expect_meta: bool = True) -> dict:
 # ---------------------------------------------------------------------------
 def clean_all_data(db_path, *, backup: bool = True, backup_dir=None,
                    backup_prefix: str = "pre_wipe_",
-                   include_users: bool = True) -> dict:
+                   include_users: bool = True,
+                   tracking_db_path=None) -> dict:
     """Delete every data row from *db_path*; schema/indexes are preserved.
 
     This is the "clean all data first" step made available on its own.
@@ -505,12 +543,23 @@ def clean_all_data(db_path, *, backup: bool = True, backup_dir=None,
         raise
     finally:
         con.close()
+    # Wiping all data also clears the three tracking modules (Tasker, Payment
+    # Promises, Client Follow Up) — their rows live in a separate database
+    # file and must never survive a "clean everything" reset.
+    tracking_deleted: Dict[str, int] = {}
+    tracking_file = _resolve_tracking_db(tracking_db_path, path)
+    if tracking_file and tracking_file.is_file():
+        if backup:
+            backup_database(tracking_file, backup_dir=Path(backup_dir) if backup_dir else None,
+                            prefix=backup_prefix)
+        tracking_deleted = wipe_tracking_tables(tracking_file)
     return {
         "ok": True,
         "mode": "clean_all_data",
         "backup_path": str(backup_path) if backup_path else None,
         "deleted": deleted,
         "total_deleted": sum(deleted.values()),
+        "tracking_deleted": tracking_deleted,
         "cleaned_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
 
@@ -520,7 +569,8 @@ def clean_all_data(db_path, *, backup: bool = True, backup_dir=None,
 # ---------------------------------------------------------------------------
 def import_snapshot(source_path, target_db_path, *, mode: str = "clean_replace",
                     backup_target: bool = True, backup_dir=None,
-                    include_users: bool = True, require_sidecar: bool = True) -> dict:
+                    include_users: bool = True, require_sidecar: bool = True,
+                    tracking_db_path=None) -> dict:
     """Load the full data of *source_path* into *target_db_path*.
 
     ``mode="clean_replace"``  (default; the documented full sync)
@@ -616,17 +666,26 @@ def import_snapshot(source_path, target_db_path, *, mode: str = "clean_replace",
             raise FullDbSyncError(
                 f"Target {tgt} has no tables — bootstrap the AMS schema first."
             )
+        # The three tracking modules (Tasker, Payment Promises, Client Follow
+        # Up) live in their own database file at runtime.  When that file is
+        # in play their tables are loaded into it afterwards instead of the
+        # main target — they must never re-mix with the business tables.
+        tracking_target = _resolve_tracking_db(tracking_db_path, tgt)
+        tracking_set = _TRACKING_TABLE_SET if tracking_target else set()
         preserved_schema_tables = sorted(_SCHEMA_STATE_TABLES.intersection(target_tables))
         excluded = _SCHEMA_STATE_TABLES | (set() if include_users else
                                             {"user", "user_login_session"})
-        target_tables = [t for t in target_tables if t not in excluded]
-        source_set = set(source_counts) - excluded
+        target_tables = [t for t in target_tables
+                         if t not in excluded and t not in tracking_set]
+        source_set = (set(source_counts) - excluded) - tracking_set
         shared = [t for t in target_tables if t in source_set]
         only_target = [t for t in target_tables if t not in source_set]
         only_source = sorted(source_set - set(target_tables))
         unmapped = [t for t in only_source if source_counts[t]]
         if unmapped:
             raise FullDbSyncError(f"Target lacks populated source tables: {unmapped}")
+        source_tracking = {t: int(source_counts.get(t, 0))
+                           for t in TRACKING_TABLES if t in source_counts}
         order = _fk_dependency_order(tcon, shared)
 
         copy_columns = {}
@@ -866,6 +925,43 @@ def import_snapshot(source_path, target_db_path, *, mode: str = "clean_replace",
             ", ".join(str(i.get("name")) for i in relaxed_lost),
         )
 
+    # ---- Tracking database (Tasker / Payment Promises / Client Follow Up) --
+    # The snapshot carries the three tracking modules' tables folded in; load
+    # them into the separate tracking file now that the main import is
+    # committed.  clean_replace makes the tracking file match the snapshot
+    # exactly; append only adds missing rows.
+    tracking_report: Dict[str, object] = {}
+    if tracking_target is not None:
+        try:
+            if backup_target and tracking_target.is_file():
+                backup_database(tracking_target,
+                                backup_dir=Path(backup_dir) if backup_dir else None,
+                                prefix="pre_full_db_import_tracking_")
+            if mode == "clean_replace":
+                tracking_rows = split_tracking_tables(
+                    src, tracking_target, missing="clear", drop_source=False,
+                )
+            else:
+                tracking_rows = append_tracking_tables(src, tracking_target)
+            # A legacy target may still carry embedded copies in the main
+            # file — the tracking file is authoritative now.
+            embedded_leftovers = drop_tracking_tables(tgt)
+            tracking_report = {
+                "file": str(tracking_target),
+                "tables": tracking_rows,
+                "source_tables": source_tracking,
+                "embedded_leftovers_dropped": embedded_leftovers,
+            }
+        except Exception as tracking_error:
+            raise FullDbSyncError(
+                "The main database import succeeded, but the tracking "
+                "database (Tasker, Payment Promises, Client Follow Up) could "
+                "not be updated: "
+                f"{tracking_error}. The snapshot still contains those tables — "
+                "retry the import, or start the app once so its boot migration "
+                "separates them automatically."
+            ) from tracking_error
+
     return {
         "ok": (integrity_ok and not fk_rows and not count_mismatches),
         "mode": mode,
@@ -894,6 +990,7 @@ def import_snapshot(source_path, target_db_path, *, mode: str = "clean_replace",
         "unique_indexes_recreated": relaxed_recreated,
         "unique_indexes_lost": relaxed_lost,
         "unique_indexes_blocked": [i["name"] for i in blocked],
+        "tracking": tracking_report,
         "verification": "PASS"
         if (integrity_ok and not fk_rows and not count_mismatches)
         else "FAIL",

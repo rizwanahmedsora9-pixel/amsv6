@@ -21,6 +21,7 @@ from .__base import *  # noqa
 
 
 class TaskerTask(db.Model):
+    __bind_key__ = 'tracking'
     __tablename__ = 'tasker_task'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -93,6 +94,7 @@ class TaskerTask(db.Model):
 class TaskerItem(db.Model):
     """One material line on a task — snapshot text, no master dependency."""
 
+    __bind_key__ = 'tracking'
     __tablename__ = 'tasker_item'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -113,6 +115,7 @@ class TaskerItem(db.Model):
 class TaskerEvent(db.Model):
     """Self-contained audit trail of one task.  Never mixed into AMS logs."""
 
+    __bind_key__ = 'tracking'
     __tablename__ = 'tasker_event'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -128,6 +131,7 @@ class TaskerEvent(db.Model):
 class TaskerDeadlineReset(db.Model):
     """Every admin time change — the 'admin saw it and reset the time' proof."""
 
+    __bind_key__ = 'tracking'
     __tablename__ = 'tasker_deadline_reset'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -147,6 +151,7 @@ class TaskerSetting(db.Model):
     ``Settings`` row — isolation stays intact.
     """
 
+    __bind_key__ = 'tracking'
     __tablename__ = 'tasker_setting'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -169,6 +174,7 @@ class TaskerCleanupLog(db.Model):
     client/material reference hints elsewhere in Tasker.
     """
 
+    __bind_key__ = 'tracking'
     __tablename__ = 'tasker_cleanup_log'
 
     id = db.Column(db.Integer, primary_key=True)

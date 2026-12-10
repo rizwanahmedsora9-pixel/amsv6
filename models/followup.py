@@ -31,6 +31,7 @@ from .__base import *  # noqa
 class ClientFollowupTab(db.Model):
     """One isolated tab (board) inside Client Follow Up."""
 
+    __bind_key__ = 'tracking'
     __tablename__ = 'client_followup_tab'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -57,6 +58,7 @@ class ClientFollowupTab(db.Model):
 class ClientFollowupNote(db.Model):
     """One follow-up note belonging to a single isolated tab."""
 
+    __bind_key__ = 'tracking'
     __tablename__ = 'client_followup_note'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -111,6 +113,7 @@ class ClientFollowupNote(db.Model):
 class ClientFollowupEvent(db.Model):
     """Self-contained audit trail of one note.  Never mixed into AMS logs."""
 
+    __bind_key__ = 'tracking'
     __tablename__ = 'client_followup_event'
 
     id = db.Column(db.Integer, primary_key=True)

@@ -296,9 +296,16 @@ def test_combo_lookups_read_only(desk, clerk):
 def test_tasker_foreign_keys_stay_inside_tasker(desk):
     app, _ = desk
     with app.app_context():
-        for table in db.metadata.tables.values():
-            if not table.name.startswith('tasker_'):
-                continue
+        tasker_tables = {}
+        for metadata in db.metadatas.values():
+            for table in metadata.tables.values():
+                if table.name.startswith('tasker_'):
+                    tasker_tables[table.name] = table
+        # The tables live on the tracking bind now — make sure the loop below
+        # is not vacuous before asserting FK isolation.
+        assert 'tasker_task' in tasker_tables
+        assert 'tasker_item' in tasker_tables
+        for table in tasker_tables.values():
             for fk in table.foreign_keys:
                 target = fk.column.table.name
                 assert target.startswith('tasker_'), (
