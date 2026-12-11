@@ -20,6 +20,15 @@
 ## 2. Signature interaction patterns
 
 * **Type-to-search combos** for client/material/supplier/delivery person.
+  One shared implementation in `layout.html` (`showCombobox` / `filterCombobox` /
+  `toggleCombobox` / `selectComboboxItem` + the fixed `.combobox-list` style):
+  focus opens the list, typing filters it, click or ↑ ↓ + Enter picks a row
+  (Escape/Tab closes). Pages opt in with an input-group + chevron toggle + a
+  `[data-combo-code][data-combo-name]` list; `data-combo-list` /
+  `data-combo-display` also switch on the delegated keyboard handling.
+  Bind to these helpers — do not write a page-local autocomplete. Current users:
+  Tracking (client, material), Client Ledger client search, Notifications search
+  (active clients by code + name; bill-number / reason text still allowed).
 * **Blocking alarms**: overdue Tasker/Promise/Follow-Up raise full-screen
   popups with a looping siren (WebAudio) that cannot be dismissed until the
   item is snoozed/resolved; alarm state is recomputed on read (no worker).
@@ -60,3 +69,4 @@
 ## Change log (append-only — never rewrite)
 
 - 2026-12-10 · Document created from recursive app study (153 templates counted) · arena/cad15de0-amsv6 · (initial)
+2026-12-11 · Notifications search box is now a searchable list-style client combobox (shared layout.html combobox: type-to-suggest active clients by code/name, chevron list, click/↑↓/Enter pick; free bill/reason text still filters server-side via q); 4 tests added · arena/a6bbdcdb-amsv6 — CHG-0005 · 06_UX_UI_FLOWS.md, 07_TESTING_QA.md

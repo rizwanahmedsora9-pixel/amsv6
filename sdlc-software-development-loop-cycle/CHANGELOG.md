@@ -1,6 +1,6 @@
 ---
 title: Changelog (append-only, newest first)
-doc_version: 1.0.2
+doc_version: 1.0.3
 last_updated: 2026-12-11
 owner: UNVERIFIED
 status: living
@@ -10,6 +10,13 @@ update_triggers: every change to the app
 # Changelog
 
 Newest at top. Append-only — never rewrite or delete entries.
+
+## CHG-0005 — 2026-12-11 — feat
+
+- **Summary:** Notifications (`/notifications`) → filter bar → **Search** is now a searchable, list-style client combobox, matching the combobox already used on Tracking and Client Ledger. Typing a word live-filters the active-client suggestion list (client code + name per row), a chevron button opens the full list, and clicking a row fills the box with the chosen client name; ArrowDown/Enter/Escape/Tab keyboard picking is picked up from the shared `layout.html` combobox JS via `data-combo-list` / `data-combo-display`. The input keeps `name="q"` inside the existing GET filter form, so a picked client and a free-text bill-number or reason term both still filter through the unchanged server-side search (`_build_notification_rows`). No route, model or service change.
+- **Files touched:** `templates/notifications.html`, `tests/test_notifications_client_search.py` (new), `tests/js/notifications_client_combobox.js` (new)
+- **Docs updated:** CHANGELOG, SDLC_LOOP_LOG, 10_UI_UX_DESIGN_SYSTEM, 14_TEST_STRATEGY_AND_QA, SDLC/10_CHANGELOG
+- **Author:** AI agent (Arena)
 
 ## CHG-0004 — 2026-12-11 — feat
 

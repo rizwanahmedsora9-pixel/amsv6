@@ -26,7 +26,31 @@
         <form method="GET" class="row g-2 align-items-end">
             <div class="col-md-3">
                 <label class="small text-white-50">Search</label>
-                <input name="q" class="form-control bg-dark text-white border-secondary" value="{{ filters.q }}" placeholder="client/code/bill/reason">
+                <div class="position-relative">
+                    <div class="input-group">
+                        <input name="q" id="notifClientSearch" class="form-control bg-dark text-white border-secondary" value="{{ filters.q }}" placeholder="Type client, code, bill or reason..." autocomplete="off"
+                               role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="notifClientCombobox"
+                               data-combo-list="notifClientCombobox" data-combo-display="notifClientDisplay"
+                               onfocus="showCombobox('notifClientSearch', 'notifClientCombobox')"
+                               oninput="filterCombobox('notifClientSearch', 'notifClientCombobox', 'notifClientDisplay')">
+                        <button class="btn btn-outline-secondary" type="button" onclick="toggleCombobox('notifClientSearch', 'notifClientCombobox')" title="Show client list">
+                            <i class="bi bi-chevron-down text-warning"></i>
+                        </button>
+                    </div>
+                    <div id="notifClientCombobox" class="combobox-list shadow-lg" style="display: none;" role="listbox" aria-label="Client suggestions">
+                        {% for client in clients %}
+                        <div class="combobox-item" role="option" tabindex="-1"
+                             data-combo-code="{{ client.name }}"
+                             data-combo-name="{{ client.name }}"
+                             data-combo-input="notifClientSearch"
+                             data-combo-display="notifClientDisplay">
+                            <span class="fw-bold text-warning code-span">{{ client.code }}</span>
+                            <span class="ms-2 text-white-50 small name-span">{{ client.name }}</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <div id="notifClientDisplay" class="text-info small mt-1 fw-bold"></div>
+                </div>
             </div>
             <div class="col-md-2">
                 <label class="small text-white-50">Category</label>
