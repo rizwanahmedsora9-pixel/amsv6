@@ -145,7 +145,9 @@ def print_client_material_analysis(client_id):
     else:
         response = make_response(urdu_material_analysis.render_html(
             document, title=title,
-            auto_print=auto_print and not force_html,
+            # ``format=html`` only forces the browser renderer; whether the
+            # dialog opens is decided by ``auto`` alone.
+            auto_print=auto_print,
             # The sheet is opened in a new tab, so its "واپس" button must lead
             # back to the client's ledger rather than to a blank history.
             back_url=url_for('financial_ledger', client_id=client.id, tab='analysis')))

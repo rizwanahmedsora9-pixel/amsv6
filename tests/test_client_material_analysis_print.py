@@ -90,7 +90,7 @@ def test_print_report_is_the_urdu_bill_sheet_by_default(desk):
     assert 'ma-print-wrapper' not in html
     assert 'table-dark' not in html
     # auto=0 keeps the browser print dialog closed.
-    assert 'window.print();},250' not in html.replace(' ', '')
+    assert 'id="auto-print"' not in html
 
 
 def test_urdu_sheet_offers_the_category_report_and_autoprints(desk):
@@ -107,7 +107,8 @@ def test_urdu_sheet_offers_the_category_report_and_autoprints(desk):
     # The sheet prints today's figures, never a cached copy.
     assert 'no-store' in (response.headers.get('Cache-Control') or '').lower()
     # The print page opens the browser dialog once the Urdu face is ready.
-    assert 'window.print' in html
+    assert 'id="auto-print"' in html
+    assert 'document.fonts.ready' in html
 
 
 def test_urdu_sheet_paginates_a_long_material_list(desk):

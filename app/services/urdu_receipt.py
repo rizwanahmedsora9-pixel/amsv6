@@ -1730,8 +1730,13 @@ def render_html(doc, title='Urdu Bill', auto_print=False, copies=1, back_url=Non
         'var ready=(document.fonts&&document.fonts.ready)?document.fonts.ready:Promise.resolve();'
         'ready.then(function(){window.print();});}</script>')
     if auto_print:
-        parts.append('<script>window.addEventListener("load",function(){'
-                     'setTimeout(function(){window.print();},250);});</script>')
+        # Wait for the Nastaleeq face before opening the dialog: printing at a
+        # fixed delay could catch the sheet in the browser's fallback font.
+        parts.append('<script id="auto-print">'
+                     'window.addEventListener("load",function(){'
+                     'var go=function(){setTimeout(function(){window.print();},150);};'
+                     'if(document.fonts&&document.fonts.ready){document.fonts.ready.then(go);}'
+                     'else{setTimeout(function(){window.print();},250);}});</script>')
     parts.append('</body></html>')
     return ''.join(parts)
 
