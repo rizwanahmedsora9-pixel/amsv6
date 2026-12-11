@@ -1,6 +1,6 @@
 ---
 title: UI/UX Design System
-doc_version: 1.0.1
+doc_version: 1.0.2
 last_updated: 2026-12-11
 owner: UNVERIFIED
 status: living
@@ -74,6 +74,10 @@ Theme switch: `static/theme.js` + `sidebar_settings.js`.
 - i18n: **not** gettext-based; bilingualism is feature-level — Urdu bill labels via
   `bill_label` Jinja filter, Urdu names (`urdu_names.py`), Urdu receipt PDF
   (`urdu_receipt.py`, `tests/test_urdu_receipt_print.py`). UI chrome is English.
+- Printed client documents share that one sheet: the Material Analysis report
+  prints through `urdu_material_analysis.py` on the same primitives (letterhead,
+  QR, navy table header, zebra rows, summary bar, signature rule), with its own
+  column map (`?lang=ur`); `?lang=en` gives the plain A4 report.
 
 ## 6. Frontend conventions
 
@@ -88,3 +92,4 @@ Theme switch: `static/theme.js` + `sidebar_settings.js`.
 |------|--------|----|-------------------------|
 | 2026-12-10 | UI system documented from templates/static inventory | AI agent (Arena) | CHG-0001 |
 | 2026-12-11 | Material Analysis print sheet added to Ledgers templates | AI agent (Arena) | CHG-0003 |
+| 2026-12-11 | Material Analysis printed as the Urdu bill sheet | AI agent (Arena) | CHG-0004 |

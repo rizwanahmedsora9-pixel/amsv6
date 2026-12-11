@@ -945,18 +945,26 @@ function submitCancelSelection{{ client.id }}() {
         </ul>
         <div class="ma-switch-meta small text-white-50 d-print-none">
             <span class="me-3"><i class="bi bi-person-badge me-1"></i>Client: {{ client.code or 'N/A' }} &mdash; {{ client.name }}</span>
-            {# Print opens the dedicated paper sheet in a new tab (like "Print
-               Ledger"): the live page is a dark-theme screen, and printing it
-               kept Bootstrap's .table-dark cell background behind black text.
-               The href follows the report currently on screen (see the script
-               below); the fallback is the category-wise sheet. #}
+            {# Print opens the approved Urdu bill sheet in a new tab (the same
+               document the shop prints for a sale): the live page is a
+               dark-theme screen, and printing it kept Bootstrap's .table-dark
+               cell background behind black text.  The href follows the report
+               currently on screen (see the script below); the fallback is the
+               category-wise sheet.  The small EN link is the plain English A4
+               sheet, kept for internal use. #}
             <a class="btn btn-sm btn-outline-light" id="maPrintBtn"
-               href="{{ url_for('print_client_material_analysis', client_id=client.id, report='category') }}"
+               href="{{ url_for('print_client_material_analysis', client_id=client.id, report='category', lang='ur') }}"
                target="_blank" rel="noopener"
-               data-print-category="{{ url_for('print_client_material_analysis', client_id=client.id, report='category') }}"
-               data-print-material="{{ url_for('print_client_material_analysis', client_id=client.id, report='material') }}"
-               title="Open a printable sheet of the report currently on screen">
-                <i class="bi bi-printer me-1"></i>Print report
+               data-print-category="{{ url_for('print_client_material_analysis', client_id=client.id, report='category', lang='ur') }}"
+               data-print-material="{{ url_for('print_client_material_analysis', client_id=client.id, report='material', lang='ur') }}"
+               title="Print the report as the Urdu bill (opens a printable sheet)">
+                <i class="bi bi-printer me-1"></i>Print report (اردو بل)
+            </a>
+            <a class="btn btn-sm btn-outline-secondary"
+               href="{{ url_for('print_client_material_analysis', client_id=client.id, report='category', lang='en') }}"
+               target="_blank" rel="noopener"
+               title="Plain English A4 sheet (internal use)">
+                EN
             </a>
         </div>
     </div>

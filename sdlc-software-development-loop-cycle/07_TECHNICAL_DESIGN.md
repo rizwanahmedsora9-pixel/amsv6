@@ -24,7 +24,7 @@ sequences and module internals. All `VERIFIED` unless tagged.
 | P&L | `profit_loss` (3850 l), `profit_loss_breakdown`, `profit_loss_exports` | reporting |
 | Stock | `stock_adjustments`, `open_cement`, `cement_conversion`, `void_rebuild`, `void_purge`, `entries_register` | stock + derived rebuilds |
 | Platform | `schema`, `auto_migrate`, `v44_schema`, `tracking_db`, `instance_files`, `db_busy`, `locks`, `errors`, `health`, `maintenance`, `backup`, `backup_crypto`, `daily_backup`, `full_wipe`, `wipe`, `edit_policy`, `permissions`, `login_throttle`, `notify`, `activity_capture`, `system_logs`, `sidebar_nav`, `presence`, `state`, `constants`, `errors` | boot, safety, policy |
-| I/O | `import_jobs`, `import_artifacts`, `files_pdf`, `pdf_layout`, `pdf_fallback`, `qr_code`, `client_qr`, `urdu_receipt`, `urdu_text`, `urdu_names`, `bill_urdu`, `bilingual`, `terms`, `public_url` | exports, QR, Urdu |
+| I/O | `import_jobs`, `import_artifacts`, `files_pdf`, `pdf_layout`, `pdf_fallback`, `qr_code`, `client_qr`, `urdu_receipt`, `urdu_material_analysis`, `urdu_text`, `urdu_names`, `bill_urdu`, `bilingual`, `terms`, `public_url` | exports, QR, Urdu |
 | Legacy | `erp_core`(?), `legacy_migration`, `client_identity`, `lookups`, `followup_access`, `time_money`, `recovery`, `risk`, `api` | glue |
 
 ## 2. Key algorithms
