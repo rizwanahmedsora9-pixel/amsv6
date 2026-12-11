@@ -57,6 +57,15 @@ Theme switch: `static/theme.js` + `sidebar_settings.js`.
 
 ## 4. Interaction patterns
 
+- **Searchable selects (combobox):** one shared implementation lives in `layout.html`
+  (`showCombobox` / `filterCombobox` / `toggleCombobox` / `selectComboboxItem` + the fixed-position
+  `.combobox-list` / `.combobox-item` styles). A filter field opts in by rendering an input-group
+  input with `onfocus="showCombobox(...)"` / `oninput="filterCombobox(...)"`, a chevron toggle, and a
+  `.combobox-list` of `[data-combo-code][data-combo-name]` rows; adding `data-combo-list` /
+  `data-combo-display` also enables the delegated keyboard handling (↑ ↓, Enter, Escape, Tab).
+  Used by Tracking (client/material), Client Ledger client search, and — since 2026-12-11 — the
+  **Notifications** search box (active clients by code + name; free bill/reason text still allowed).
+  Never write a page-local autocomplete; bind to these helpers.
 - **Tables:** server-rendered rows + `data_table_card` partial; filter bars; print styles.
 - **Modals:** lazy-loaded via `lazy_modal_loader.js` (`/modals` endpoints, e.g.
   `clients.py:107`, `pending_bills.py:78`) to keep first paint light.
@@ -93,3 +102,4 @@ Theme switch: `static/theme.js` + `sidebar_settings.js`.
 | 2026-12-10 | UI system documented from templates/static inventory | AI agent (Arena) | CHG-0001 |
 | 2026-12-11 | Material Analysis print sheet added to Ledgers templates | AI agent (Arena) | CHG-0003 |
 | 2026-12-11 | Material Analysis printed as the Urdu bill sheet | AI agent (Arena) | CHG-0004 |
+| 2026-12-11 | Notifications search → shared client combobox documented | AI agent (Arena) | CHG-0005 |
