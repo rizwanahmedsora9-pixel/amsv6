@@ -1,7 +1,7 @@
 ---
 title: API and Interface Specification
-doc_version: 1.0.0
-last_updated: 2026-12-10
+doc_version: 1.0.1
+last_updated: 2026-12-11
 owner: UNVERIFIED
 status: living
 update_triggers: endpoint/route/CLI/webhook/event contract change
@@ -70,6 +70,7 @@ update_triggers: endpoint/route/CLI/webhook/event contract change
 | GET | `/import_export/jobs/<id>/progress` | login | — | progress snapshot |
 | GET | `/full_db_export` / POST `/full_db_import` | admin/root | file | `.amsdb` snapshot round-trip |
 | GET | `/c/<token>` | signed token | — | public client ledger page (`_client_ledger_qr.py:362`) |
+| GET | `/ledger/<int:client_id>/material-analysis/print` | `can_view_client_ledger` | `report=category\|material` (default `category`), `auto=0\|1` (default `1`) | printable Material Analysis sheet — same `build_client_material_analysis` aggregation as the tab (`_client_material_analysis_print.py`); `no-store` |
 | GET | `/b/<token>` (+`.pdf`) | signed token | — | public bill verify page/PDF |
 
 ## 4. HTML page groups (by module, route counts measured)
@@ -123,3 +124,4 @@ PY
 | Date | Change | By | Related CHANGELOG entry |
 |------|--------|----|-------------------------|
 | 2026-12-10 | Initial API spec: 666 routes measured, contract families, regeneration snippet | AI agent (Arena) | CHG-0001 |
+| 2026-12-11 | Material Analysis print route documented | AI agent (Arena) | CHG-0003 |

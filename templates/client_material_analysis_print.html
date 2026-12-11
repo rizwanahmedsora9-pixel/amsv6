@@ -1,0 +1,348 @@
+{% extends "layout.html" %}
+{% block content %}
+{# ---------------------------------------------------------------------------
+   CLIENT MATERIAL ANALYSIS — printable sheet
+   The paper version of Client Ledger → Material Analysis.  It is deliberately
+   a white-on-black-type document (not the dark app theme): Bootstrap's
+   .table-dark paints every cell from --bs-table-bg, so printing the live page
+   produced black text on a near-black table.  Every figure here comes from the
+   same builder the tab uses (build_client_material_analysis), so the sheet and
+   the screen always agree.
+   --------------------------------------------------------------------------- #}
+{% set co_name    = (settings.company_name    if settings and settings.company_name    else 'FAZAL BUILDING MATERIALS') %}
+{% set co_address = (settings.company_address if settings and settings.company_address else 'JALAL PUR SOBTIAN GUJRAT') %}
+{% set co_phone   = (settings.company_phone   if settings and settings.company_phone   else '+92331-0000993 | +92340-3872722') %}
+{% set is_material = report == 'material' %}
+<style>
+/* ============================================================
+   MATERIAL ANALYSIS PRINT — A4 portrait, black on paper
+   ============================================================ */
+.ma-print-wrapper {
+    max-width: 210mm;
+    margin: 0 auto;
+    background: #fff;
+    color: #000;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12px;
+}
+.ma-print-wrapper, .ma-print-wrapper * { color: #000 !important; }
+
+/* ---- HEADER ---- */
+.ma-p-header {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 12px; padding: 14px 18px 10px; border-bottom: 3px solid #000;
+}
+.ma-p-co-name  { font-size: 21px; font-weight: 900; letter-spacing: -0.4px; line-height: 1.1; text-transform: uppercase; }
+.ma-p-co-sub   { font-size: 11px; font-weight: 600; margin-top: 3px; color: #333 !important; }
+.ma-p-co-phone { font-size: 11px; font-weight: 700; margin-top: 2px; }
+.ma-p-header-right { text-align: right; white-space: nowrap; }
+.ma-p-doc-type   { display: inline-block; font-size: 14px; font-weight: 900; text-transform: uppercase;
+                   letter-spacing: 2px; border: 2.5px solid #000; padding: 4px 10px; }
+.ma-p-doc-no     { font-size: 12px; font-weight: 900; margin-top: 5px; }
+.ma-p-doc-date   { font-size: 10px; font-weight: 600; margin-top: 2px; color: #444 !important; }
+
+/* ---- BODY ---- */
+.ma-p-body { padding: 10px 18px 6px; }
+
+.ma-p-parties {
+    display: flex; justify-content: space-between; gap: 14px;
+    margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid #bbb;
+}
+.ma-p-party-label { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;
+                    margin-bottom: 2px; color: #555 !important; }
+.ma-p-party-name  { font-size: 15px; font-weight: 900; line-height: 1.15; }
+.ma-p-party-sub   { font-size: 10px; font-weight: 600; margin-top: 1px; color: #333 !important; }
+
+.ma-p-kpis { display: flex; flex-wrap: wrap; border: 1.5px solid #000; }
+.ma-p-kpi  { flex: 1 1 25%; min-width: 92px; padding: 5px 9px; border-right: 1px solid #bbb; }
+.ma-p-kpi:last-child { border-right: none; }
+.ma-p-kpi-label { font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.7px;
+                  color: #555 !important; }
+.ma-p-kpi-value { font-size: 13px; font-weight: 900; margin-top: 1px; }
+
+.ma-p-report-head {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+    margin: 12px 0 4px;
+}
+.ma-p-report-title { font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px;
+                     border-bottom: 1.5px solid #000; padding-bottom: 2px; }
+.ma-p-report-meta  { font-size: 9px; font-weight: 700; color: #444 !important; }
+
+/* ---- TABLE ---- */
+.ma-p-table { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: auto; }
+.ma-p-table th {
+    background: #eee !important; border: 1px solid #999; padding: 4px 5px;
+    font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.3px; text-align: left;
+}
+.ma-p-table td { border: 1px solid #bbb; padding: 4px 5px; font-weight: 700; vertical-align: top; }
+.ma-p-table .text-end   { text-align: right; white-space: nowrap; }
+.ma-p-table .text-center { text-align: center; }
+.ma-p-table tfoot td { border: 1px solid #999; background: #f4f4f4 !important; font-weight: 900; }
+.ma-p-table thead { display: table-header-group; }
+.ma-p-table tfoot { display: table-footer-group; }
+.ma-p-table tr { page-break-inside: avoid; break-inside: avoid; }
+.ma-p-mat-code, .ma-p-mat-unit { font-size: 9px; font-weight: 700; color: #555 !important; margin-left: 4px; }
+.ma-p-empty { text-align: center; padding: 14px 6px !important; font-weight: 700; color: #555 !important; }
+
+.ma-p-note { margin-top: 8px; font-size: 9px; font-weight: 600; color: #444 !important; line-height: 1.35; }
+
+/* ---- FOOTER ---- */
+.ma-p-footer { border-top: 3px solid #000; padding: 8px 18px 12px;margin-top:10px; }
+.ma-p-sig-row { display: flex; justify-content: space-between; gap: 20px; margin-bottom: 8px; }
+.ma-p-sig-block { flex: 1; padding-top: 8px; }
+.ma-p-sig-block.right-align { text-align: right; }
+.ma-p-sig-label { font-size: 10px; font-weight: 900; text-transform: uppercase; }
+.ma-p-sig-sub   { font-size: 9px; color: #555 !important; margin-top: 1px; }
+.ma-p-credits   { text-align: center; font-size: 9.5px; font-weight: 700; color: #333 !important;
+                  border-top: 1px dashed #aaa; padding-top: 5px; margin-top: 6px; }
+
+/* ============================================================
+   PRINT STYLES
+   ============================================================ */
+@media print {
+    @page { size: A4 portrait; margin: 10mm 9mm; }
+    html, body {
+        margin: 0 !important; padding: 0 !important; background: #fff !important;
+        -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
+        height: auto !important;
+    }
+    .d-print-none { display: none !important; }
+    .ma-print-wrapper { max-width: 100% !important; width: auto !important; font-size: 9pt !important; }
+    .ma-p-header { padding: 4mm 0 3mm !important; border-bottom: 2.5px solid #000 !important; }
+    .ma-p-footer { padding: 3mm 0 5mm !important; border-top: 2.5px solid #000 !important; }
+    .ma-p-body { margin: 0 !important; padding: 2mm 0 0 !important; }
+    .ma-p-co-name { font-size: 13pt !important; }
+    .ma-p-co-sub, .ma-p-co-phone { font-size: 7pt !important; }
+    .ma-p-doc-type { font-size: 10.5pt !important; padding: 2px 8px !important; }
+    .ma-p-doc-no { font-size: 9.5pt !important; }
+    .ma-p-doc-date { font-size: 7pt !important; }
+    .ma-p-party-name { font-size: 10.5pt !important; }
+    .ma-p-party-label, .ma-p-party-sub { font-size: 6.5pt !important; }
+    .ma-p-kpi-label { font-size: 6pt !important; }
+    .ma-p-kpi-value { font-size: 9pt !important; }
+    .ma-p-report-title { font-size: 7pt !important; }
+    .ma-p-table { font-size: 7.5pt !important; }
+    .ma-p-table th { font-size: 6pt !important; padding: 1.5px 3px !important; }
+    .ma-p-table td, .ma-p-table tfoot td { padding: 1.5px 3px !important; }
+    .ma-p-note, .ma-p-sig-sub, .ma-p-credits { font-size: 6.5pt !important; }
+    .ma-p-table { page-break-inside: auto !important; break-inside: auto !important; }
+    .ma-p-table tbody { page-break-inside: auto !important; break-inside: auto !important; }
+}
+</style>
+
+<!-- Screen toolbar (never printed) -->
+<div class="card shadow-sm mx-auto border-0 d-print-none mb-3" style="max-width:210mm; background:#fff;">
+    <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h5 class="mb-0">Material Analysis: {{ client.name }}</h5>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{{ url_for('print_client_material_analysis', client_id=client.id, report='category') }}"
+               class="btn btn-sm {{ 'btn-warning text-dark' if not is_material else 'btn-outline-warning' }} fw-bold">
+                <i class="bi bi-folder2-open"></i> Category-Wise
+            </a>
+            <a href="{{ url_for('print_client_material_analysis', client_id=client.id, report='material') }}"
+               class="btn btn-sm {{ 'btn-warning text-dark' if is_material else 'btn-outline-warning' }} fw-bold">
+                <i class="bi bi-box-seam"></i> Material-Wise
+            </a>
+            <button type="button" class="btn btn-sm btn-success fw-bold" onclick="window.print()">
+                <i class="bi bi-printer"></i> Print
+            </button>
+            <a href="{{ ledger_tab_url }}" class="btn btn-sm btn-outline-light fw-bold">
+                <i class="bi bi-arrow-left"></i> Back to Ledger
+            </a>
+        </div>
+    </div>
+</div>
+
+<!-- ======================= PAPER DOCUMENT ======================= -->
+<div class="ma-print-wrapper">
+
+    <!-- HEADER -->
+    <div class="ma-p-header">
+        <div>
+            <div class="ma-p-co-name">{{ co_name }}</div>
+            <div class="ma-p-co-sub">{{ co_address }}</div>
+            <div class="ma-p-co-phone"><bdi dir="ltr">{{ co_phone }}</bdi></div>
+        </div>
+        <div class="ma-p-header-right">
+            <div class="ma-p-doc-type">MATERIAL ANALYSIS</div>
+            <div class="ma-p-doc-no">MA-{{ client.id }}-{{ generated_at.strftime('%Y%m%d') }}</div>
+            <div class="ma-p-doc-date">{{ generated_at.strftime('%d %b %Y  %I:%M %p') }}</div>
+        </div>
+    </div>
+
+    <!-- BODY -->
+    <div class="ma-p-body">
+
+        <div class="ma-p-parties">
+            <div>
+                <div class="ma-p-party-label">Client</div>
+                <div class="ma-p-party-name">{{ client.name }}</div>
+                {% if client.code %}<div class="ma-p-party-sub">Code: {{ client.code }}</div>{% endif %}
+                {% if client.category %}<div class="ma-p-party-sub">Category: {{ client.category }}</div>{% endif %}
+                {% if client.phone %}<div class="ma-p-party-sub"><bdi dir="ltr">{{ client.phone }}</bdi></div>{% endif %}
+            </div>
+            <div style="text-align:right;">
+                <div class="ma-p-party-label">Report</div>
+                <div class="ma-p-party-name">{{ report_title }}</div>
+                {% if is_material %}
+                <div class="ma-p-party-sub">{{ material_grand.materials }} material{{ '' if material_grand.materials == 1 else 's' }} &middot; {{ material_grand.lines }} billed lines</div>
+                {% else %}
+                <div class="ma-p-party-sub">{{ category_grand.categories }} categor{{ 'y' if category_grand.categories == 1 else 'ies' }} &middot; {{ material_grand.materials }} materials</div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Summary -->
+        <div class="ma-p-kpis">
+            <div class="ma-p-kpi">
+                <div class="ma-p-kpi-label">Categories</div>
+                <div class="ma-p-kpi-value">{{ category_grand.categories }}</div>
+            </div>
+            <div class="ma-p-kpi">
+                <div class="ma-p-kpi-label">Materials</div>
+                <div class="ma-p-kpi-value">{{ material_grand.materials }}</div>
+            </div>
+            <div class="ma-p-kpi">
+                <div class="ma-p-kpi-label">Total Quantity</div>
+                <div class="ma-p-kpi-value">{{ "{:,.3f}".format(material_grand.qty).rstrip('0').rstrip('.') }}</div>
+            </div>
+            <div class="ma-p-kpi">
+                <div class="ma-p-kpi-label">Billed Amount</div>
+                <div class="ma-p-kpi-value">Rs {{ "{:,.2f}".format(category_grand.payment) }}</div>
+            </div>
+            <div class="ma-p-kpi">
+                <div class="ma-p-kpi-label">Rental Charges</div>
+                <div class="ma-p-kpi-value">Rs {{ "{:,.2f}".format(category_grand.rent) }}</div>
+            </div>
+        </div>
+
+        <!-- Report table -->
+        <div class="ma-p-report-head">
+            <span class="ma-p-report-title">{{ report_title }}</span>
+            <span class="ma-p-report-meta">
+                {% if is_material %}{{ material_grand.lines }} billed line{{ '' if material_grand.lines == 1 else 's' }}
+                {% else %}Share of Rs {{ "{:,.2f}".format(category_grand.payment) }} billed{% endif %}
+            </span>
+        </div>
+
+        {% if is_material %}
+        <table class="ma-p-table">
+            <thead>
+                <tr>
+                    <th style="width:28px;">#</th>
+                    <th>Material</th>
+                    <th>Category</th>
+                    <th class="text-end">Total Quantity</th>
+                    <th class="text-end">Total Amount</th>
+                    <th class="text-end">Rental Amount</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in material_rows %}
+                <tr>
+                    <td class="text-center">{{ loop.index }}</td>
+                    <td>
+                        {{ row.material }}
+                        {% if row.code %}<span class="ma-p-mat-code">{{ row.code }}</span>{% endif %}
+                        {% if row.unit %}<span class="ma-p-mat-unit">({{ row.unit }})</span>{% endif %}
+                    </td>
+                    <td>{{ row.category }}</td>
+                    <td class="text-end">{{ "{:,.3f}".format(row.qty).rstrip('0').rstrip('.') }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(row.amount) }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(row.rent) }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="ma-p-empty">No billed material lines found for this client yet.</td></tr>
+                {% endfor %}
+            </tbody>
+            <tfoot>
+                <tr>
+                    <td colspan="3">Grand Total</td>
+                    <td class="text-end">{{ "{:,.3f}".format(material_grand.qty).rstrip('0').rstrip('.') }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(material_grand.amount) }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(material_grand.rent) }}</td>
+                </tr>
+            </tfoot>
+        </table>
+        {% else %}
+        <table class="ma-p-table">
+            <thead>
+                <tr>
+                    <th>Category</th>
+                    <th class="text-end">Materials</th>
+                    <th class="text-end">Total Quantity</th>
+                    <th class="text-end">Total Payment</th>
+                    <th class="text-end">Rental Charges</th>
+                    <th class="text-end">Share of Billed</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in category_rows %}
+                <tr>
+                    <td>{{ row.category }}</td>
+                    <td class="text-end">{{ row.materials }}</td>
+                    <td class="text-end">{{ "{:,.3f}".format(row.qty).rstrip('0').rstrip('.') }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(row.payment) }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(row.rent) }}</td>
+                    <td class="text-end">{{ "{:,.1f}".format(row.share) }}%</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="ma-p-empty">No billed material lines found for this client yet.</td></tr>
+                {% endfor %}
+            </tbody>
+            <tfoot>
+                <tr>
+                    <td>Grand Total</td>
+                    <td class="text-end">{{ category_grand.materials }}</td>
+                    <td class="text-end">{{ "{:,.3f}".format(category_grand.qty).rstrip('0').rstrip('.') }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(category_grand.payment) }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(category_grand.rent) }}</td>
+                    <td class="text-end">{% if category_grand.payment %}100.0%{% else %}0.0%{% endif %}</td>
+                </tr>
+            </tfoot>
+        </table>
+        {% endif %}
+
+        <div class="ma-p-note">
+            Based on this client's own booked and direct-sale bill lines only. A line is valued at
+            quantity &times; rate &minus; line discount; rental charges are rent / service lines,
+            recognised with the same rule used by the sale form and the P&amp;L. This report is a
+            projection of the source documents — no ledger row is added, changed or removed by it.
+        </div>
+    </div><!-- /ma-p-body -->
+
+    <!-- FOOTER -->
+    <div class="ma-p-footer">
+        <div class="ma-p-sig-row">
+            <div class="ma-p-sig-block">
+                <div class="ma-p-sig-label">Prepared By</div>
+                <div class="ma-p-sig-sub">(Sign Here)</div>
+            </div>
+            <div class="ma-p-sig-block right-align">
+                <div class="ma-p-sig-label">Client / Authorized Sign</div>
+                <div class="ma-p-sig-sub">(Sign Here)</div>
+            </div>
+        </div>
+        <div class="ma-p-credits">
+            Generated {{ generated_at.strftime('%d %b %Y %I:%M %p') }} &nbsp;&bull;&nbsp; Software by AMS SYSTEM FOR EASE
+        </div>
+    </div>
+
+</div><!-- /ma-print-wrapper -->
+
+<!-- Screen bottom toolbar -->
+<div class="text-center mt-3 mb-4 d-print-none">
+    <a href="{{ ledger_tab_url }}" class="btn btn-dark fw-bold me-2"><i class="bi bi-arrow-left me-1"></i>Back to Ledger</a>
+    <button type="button" class="btn btn-success fw-bold" onclick="window.print()">
+        <i class="bi bi-printer me-1"></i>Print
+    </button>
+</div>
+
+{% if auto_print %}
+<script>
+    window.addEventListener('load', function () {
+        setTimeout(function () { window.print(); }, 200);
+    });
+</script>
+{% endif %}
+{% endblock %}

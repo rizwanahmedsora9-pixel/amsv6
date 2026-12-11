@@ -1,7 +1,7 @@
 ---
 title: UI/UX Design System
-doc_version: 1.0.0
-last_updated: 2026-12-10
+doc_version: 1.0.1
+last_updated: 2026-12-11
 owner: UNVERIFIED
 status: living
 update_triggers: screen/component/design-token/navigation change
@@ -37,7 +37,7 @@ Hidden-by-default items can be re-enabled per user (`is_hidden`, `sort_order`).
 | Shell | `layout.html`, `login.html`, `index.html` |
 | Sales | `direct_sales.html`, `bookings.html`, `payments.html`, `pending_bills.html`, `view_bill.html`, `material_returns.html`, `mixed_transactions.html`, `bill_collision_resolution.html`, `bill_verify.html` |
 | Stock | `grn.html`, `grn_wizard.html`, `stock_summary.html`, `lost_ledger.html`, `cement_conversion*.html`, `dispatching.html`, `tracking.html`, `receiving.html` |
-| Ledgers | `client_ledger.html`, `client_ledger_public.html`, `client_ledger_qr.html`, `financial_ledger.html`, `decision_ledger.html`, `supplier_ledger.html`, `delivery_persons.html`, `material_ledger.html` |
+| Ledgers | `client_ledger.html`, `client_ledger_material_analysis_print.html`, `client_ledger_public.html`, `client_ledger_qr.html`, `financial_ledger.html`, `decision_ledger.html`, `supplier_ledger.html`, `delivery_persons.html`, `material_ledger.html` |
 | Finance | `accounts/*` (19), `cash_flow.html`, `daily_reconciliation.html`, `financial_tracker.html`, `profit_reports.html`, `unpaid_transactions.html` |
 | Tracking | `tasker.html`, `payment_promises.html`, `client_followup.html` |
 | System | `settings.html`, `logs/*` (7), `notifications*.html`, `system_report.html`, `sidebar_settings.html`, `admin_dashboard.html`, `import_export*.html` |
@@ -87,3 +87,4 @@ Theme switch: `static/theme.js` + `sidebar_settings.js`.
 | Date | Change | By | Related CHANGELOG entry |
 |------|--------|----|-------------------------|
 | 2026-12-10 | UI system documented from templates/static inventory | AI agent (Arena) | CHG-0001 |
+| 2026-12-11 | Material Analysis print sheet added to Ledgers templates | AI agent (Arena) | CHG-0003 |

@@ -266,6 +266,9 @@ ENDPOINT_PERMISSION_MAP = {
     'client_ledger': 'can_view_client_ledger',
     'download_client_ledger': 'can_view_client_ledger',
     'download_full_client_history': 'can_view_client_ledger',
+    # Client Ledger -> Material Analysis printable sheet (read-only view of the
+    # same aggregation the tab shows, so it carries the same permission).
+    'print_client_material_analysis': 'can_view_client_ledger',
     'client_ledger_qr': 'can_manage_clients',
     'client_ledger_qr_dialog': 'can_manage_clients',
 

@@ -1,7 +1,7 @@
 ---
 title: SDLC Loop Log (append-only)
-doc_version: 1.0.0
-last_updated: 2026-12-10
+doc_version: 1.0.1
+last_updated: 2026-12-11
 owner: UNVERIFIED
 status: living
 update_triggers: every change to the app
@@ -15,6 +15,7 @@ Append-only, newest on top. Every change mapped to the phases it traversed.
 
 | Date | Change ID | Title | Phase(s) traversed | Decision & rationale | Docs updated | Files changed | Outcome | By |
 |------|-----------|-------|--------------------|----------------------|--------------|---------------|---------|-----|
+| 2026-12-11 | CHG-0003 | Client Ledger → Material Analysis → Print report printed a black-on-black page | Learn, Plan, Build, Test | Operator reported the print output; root cause found in the CSS cascade (`.table-dark` cell background vs forced black text). Decision: give the tab its own paper document (same builder, no second source of truth) and harden the in-page print CSS — a print button must never depend on the theme or on JS-driven tab state | 04_FEATURE_CATALOG, 09_API_AND_INTERFACE_SPEC, 10_UI_UX_DESIGN_SYSTEM, 14_TEST_STRATEGY_AND_QA, CHANGELOG, this log | app/blueprints/ledgers/_client_material_analysis_print.py, templates/client_material_analysis_print.html, templates/client_ledger.html, app/services/constants.py, tests/test_client_material_analysis_print.py | shipped (4 new tests, suite 273 passed / 2 pre-existing env failures) | AI agent (Arena) |
 | 2026-12-10 | CHG-B05 | Tracking DB separation (Tasker/Promises/FollowUp → ams_tracking.db) | Build, Test, Release | Physical isolation so tracking data can never mix with business data; backups merge/restore split | (then SDLC/04, FIXES-2026-12-10) | app/services/tracking_db.py, models/*, tests/test_tracking_db.py | shipped | BACKFILLED |
 | 2026-12-05 | CHG-B04 | Decision ledger time filter fix | Build, Test | operator needs period filtering | (then SDLC) | FIXES-2026-12-05-decision-ledger-time-filter.md | shipped | BACKFILLED |
 | 2026-11-29 | CHG-B03 | Tasker plan-vs-actual + two-cards fixes | Build, Test | board correctness | (then SDLC) | FIXES-2026-11-29-*.md | shipped | BACKFILLED |
@@ -28,3 +29,4 @@ Append-only, newest on top. Every change mapped to the phases it traversed.
 | Date | Change | By | Related CHANGELOG entry |
 |------|--------|----|-------------------------|
 | 2026-12-10 | Log created | AI agent (Arena) | CHG-0001 |
+| 2026-12-11 | Material Analysis print sheet (bug fix) | AI agent (Arena) | CHG-0003 |
