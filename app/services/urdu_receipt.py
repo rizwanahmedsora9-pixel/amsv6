@@ -656,7 +656,8 @@ def build_document(*, bill_no='', date_posted=None, company_name='',
                    show_items=True, footer_thanks='', footer_credit='',
                    signature_left='', signature_right='',
                    show_qr=True, show_note=True, show_signature=True,
-                   options=None):
+                   options=None, items_columns=None, meta_labels=None,
+                   terms_title=''):
     """Assemble the data the sheet needs, copied verbatim from the bill.
 
     ``options`` is the page map: any :data:`SHEET_OPTIONS` key set to a false
@@ -705,6 +706,12 @@ def build_document(*, bill_no='', date_posted=None, company_name='',
         'options': sheet_options,
         'items_title': items_title or ITEMS_TITLE,
         'continuation_label': continuation_label,
+        # Optional overrides used by documents that are not a bill (the
+        # Material Analysis sheet): its own table columns, its own meta-strip
+        # words and its own heading over the notes.  Empty means "the bill".
+        'items_columns': list(items_columns or []),
+        'meta_labels': dict(meta_labels or {}),
+        'terms_title': terms_title or '',
     }
 
 
@@ -844,17 +851,22 @@ def _draw_meta_strip(sheet, doc):
     type_right = META_CELLS[2][1]
     bill_right = META_CELLS[3][1]
 
+    # The strip's four cells are the same on every sheet; only the words can be
+    # swapped (the Material Analysis report says "رپورٹ" where a bill says
+    # "بل نمبر").  Absent keys keep the approved bill wording.
+    labels = doc.get('meta_labels') or {}
     if sheet_option(doc, 'meta_time'):
-        _label_value(sheet, time_right, META_BASELINE, 'وقت', doc['time'],
-                     value_size=8.0, gap=0.2)
+        _label_value(sheet, time_right, META_BASELINE, labels.get('time', 'وقت'),
+                     doc['time'], value_size=8.0, gap=0.2)
     if sheet_option(doc, 'meta_date'):
-        _label_value(sheet, date_right, META_BASELINE, 'تاریخ', doc['date'],
-                     value_size=8.0, gap=0.2)
+        _label_value(sheet, date_right, META_BASELINE, labels.get('date', 'تاریخ'),
+                     doc['date'], value_size=8.0, gap=0.2)
     if doc.get('type_label') and sheet_option(doc, 'meta_type'):
         sheet.text(type_right, META_BASELINE, doc['type_label'], 7.4,
                    color=INK, font=SANS, align='right')
     if sheet_option(doc, 'meta_bill'):
-        _label_value(sheet, bill_right, META_BASELINE, 'بل نمبر', doc['bill_no'],
+        _label_value(sheet, bill_right, META_BASELINE,
+                     labels.get('bill', 'بل نمبر'), doc['bill_no'],
                      value_size=7.4, gap=0.2)
 
 
@@ -1010,9 +1022,10 @@ def _draw_items(state, doc, sheets):
             sheet.text(LEFT - 2.25, Y_SECTION_NOTE, SECTION_NOTE, 7.5,
                        color=NOTE_COLOR, align='left', urdu=True)
         head_top = Y_ITEMS_HEAD if first else CONT_HEAD_TOP
-        _draw_item_header(sheet, head_top, doc)
+        columns = _doc_item_columns(doc)
+        _draw_item_header(sheet, head_top, doc, columns)
         top = head_top + ITEMS_HEAD_H
-        _draw_item_rows(sheet, top, chunk, index, doc)
+        _draw_item_rows(sheet, top, chunk, index, doc, columns)
         index += len(chunk)
         state['y'] = top + len(chunk) * ROW_H
 
@@ -1040,16 +1053,84 @@ def _item_columns():
     ]
 
 
-def _draw_item_header(sheet, top, doc=None):
+def _doc_item_columns(doc):
+    """The item table's columns for *doc*.
+
+    The bill uses :func:`_item_columns`.  A different document (the Material
+    Analysis sheet) can carry its own ``items_columns`` — same drawing, same
+    header band, same zebra rows, only the keys/labels/widths change.
+    """
+    columns = doc.get('items_columns') if doc else None
+    return columns or _item_columns()
+
+
+def _item_column_kind(column):
+    """How one cell is drawn: index, text, money, number or center."""
+    kind = (column.get('kind') or '').strip().lower()
+    if kind:
+        return kind
+    key = column.get('key')
+    if key == 'index':
+        return 'index'
+    if key == 'amount':
+        return 'money'
+    if key in ('qty', 'rate'):
+        return 'center'
+    return 'text'
+
+
+def _item_column_align(column, kind):
+    align = (column.get('align') or '').strip().lower()
+    if align:
+        return align
+    if kind in ('text', 'money', 'number'):
+        return 'right'
+    return 'center'
+
+
+def _draw_item_header(sheet, top, doc=None, columns=None):
+    columns = columns or _doc_item_columns(doc)
     sheet.rect(LEFT, top, CONTENT_W, ITEMS_HEAD_H, fill=NAVY)
-    for column in _item_columns():
+    for column in columns:
         if doc is not None and not sheet_option(doc, 'col_' + column['key']):
             continue
-        sheet.text(column['label_x'], top + 9.8508, column['label'], 8.0,
-                   color=WHITE, align='right', urdu=True)
+        sheet.text(column['label_x'], top + 9.8508, column['label'],
+                   column.get('label_size') or 8.0, color=WHITE,
+                   align='right', urdu=True)
 
 
-def _draw_item_rows(sheet, top, rows, start_index=0, doc=None):
+def _draw_item_cell(sheet, column, item, urdu_baseline, latin_baseline):
+    """Draw one cell of the item table from the column's ``kind``."""
+    key = column['key']
+    kind = _item_column_kind(column)
+    value = item.get(key, '')
+    value = '' if value is None else str(value)
+    align = _item_column_align(column, kind)
+    size = column.get('size')
+    if kind == 'index':
+        sheet.text(column['x'], latin_baseline, value, size or 7.4,
+                   color=INK, align=align)
+        return
+    if kind in ('center', 'number'):
+        sheet.text(column['x'], latin_baseline, value, size or 7.4,
+                   color=INK, align=align)
+        return
+    urdu = has_arabic(value)
+    if kind == 'money':
+        text_size = size or 7.4
+        font = SANS_BOLD
+    else:
+        text_size = size or (8.5 if urdu else 7.4)
+        font = SANS_BOLD if column.get('bold') else SANS
+    width = column['x'] - column['x0'] - 4.0
+    if column.get('fit', True):
+        value = _fit(value, text_size, width, urdu=urdu)
+    sheet.text(column['x'], urdu_baseline if urdu else latin_baseline,
+               value, text_size, color=INK, font=font, align=align, urdu=urdu)
+
+
+def _draw_item_rows(sheet, top, rows, start_index=0, doc=None, columns=None):
+    columns = columns or _doc_item_columns(doc)
     if not rows:
         return
     height = len(rows) * ROW_H
@@ -1058,7 +1139,7 @@ def _draw_item_rows(sheet, top, rows, start_index=0, doc=None):
             sheet.rect(LEFT, top + offset * ROW_H, CONTENT_W, ROW_H, fill=BAR)
     for offset in range(len(rows) + 1):
         sheet.hline(LEFT, RIGHT, top + offset * ROW_H, color=GRID, width=0.75)
-    for column in _item_columns()[1:]:
+    for column in columns[1:]:
         sheet.vline(column['x0'], top, top + height, color=GRID, width=0.75)
     sheet.rect(LEFT, top, CONTENT_W, height, stroke=GRID, width=0.75)
 
@@ -1066,27 +1147,10 @@ def _draw_item_rows(sheet, top, rows, start_index=0, doc=None):
         row_top = top + offset * ROW_H
         urdu_baseline = row_top + 9.887
         latin_baseline = row_top + 10.215
-        for column in _item_columns():
-            key = column['key']
-            if doc is not None and not sheet_option(doc, 'col_' + key):
+        for column in columns:
+            if doc is not None and not sheet_option(doc, 'col_' + column['key']):
                 continue
-            if key == 'index':
-                sheet.text(column['x'], latin_baseline, str(item.get('index', '')),
-                           7.4, color=INK, align='center')
-            elif key == 'name':
-                name = str(item.get('name') or '')
-                urdu = has_arabic(name)
-                size = 8.5 if urdu else 7.4
-                name = _fit(name, size, column['x'] - column['x0'] - 4.0,
-                            urdu=urdu)
-                sheet.text(column['x'], urdu_baseline if urdu else latin_baseline,
-                           name, size, color=INK, align='right', urdu=urdu)
-            elif key in ('qty', 'rate'):
-                sheet.text(column['x'], latin_baseline, item.get(key, ''), 7.4,
-                           color=INK, align='center')
-            else:
-                sheet.text(column['x'], latin_baseline, item.get('amount', ''),
-                           7.4, color=INK, font=SANS_BOLD, align='right')
+            _draw_item_cell(sheet, column, item, urdu_baseline, latin_baseline)
 
 
 def _summary_box_height(rows):
@@ -1362,7 +1426,8 @@ def _draw_terms(state, doc, sheets):
         left_items = kept
 
         sheet.hline(LEFT, RIGHT, rule_y, color=BORDER, width=0.75)
-        sheet.text(RIGHT, heading_baseline, 'شرائط و ضوابط', 8.0, color=NAVY,
+        heading = doc.get('terms_title') or 'شرائط و ضوابط'
+        sheet.text(RIGHT, heading_baseline, heading, 8.0, color=NAVY,
                    align='right', urdu=True, bold=True)
 
         last_baseline = first_baseline
@@ -1633,8 +1698,13 @@ def page_fragments(doc, copies=1):
     return fragments
 
 
-def render_html(doc, title='Urdu Bill', auto_print=False, copies=1):
-    """Render *doc* as a print-ready HTML page (same pages as the PDF)."""
+def render_html(doc, title='Urdu Bill', auto_print=False, copies=1, back_url=None):
+    """Render *doc* as a print-ready HTML page (same pages as the PDF).
+
+    ``back_url`` is where the screen bar's "واپس" button goes; it defaults to
+    the browser's own back action (the bill is reached by navigation), while a
+    document opened from a button in a new tab passes the page it came from.
+    """
     pages = page_fragments(doc, copies=copies)
     parts = [_HTML_HEAD.format(title=_escape_html(title), pw=pages[0]['w'],
                                ph=pages[0]['h'],
@@ -1652,15 +1722,21 @@ def render_html(doc, title='Urdu Bill', auto_print=False, copies=1):
         parts.append('</div>')
     parts.append(
         '<div class="bar no-print">'
-        '<a class="back" href="javascript:history.back()">&larr; واپس</a>'
+        '<a class="back" href="' + (back_url or 'javascript:history.back()') +
+        '">&larr; واپس</a>'
         '<button type="button" class="go" onclick="printUrduReceipt()">پرنٹ کریں</button>'
         '</div>'
         '<script>function printUrduReceipt(){'
         'var ready=(document.fonts&&document.fonts.ready)?document.fonts.ready:Promise.resolve();'
         'ready.then(function(){window.print();});}</script>')
     if auto_print:
-        parts.append('<script>window.addEventListener("load",function(){'
-                     'setTimeout(function(){window.print();},250);});</script>')
+        # Wait for the Nastaleeq face before opening the dialog: printing at a
+        # fixed delay could catch the sheet in the browser's fallback font.
+        parts.append('<script id="auto-print">'
+                     'window.addEventListener("load",function(){'
+                     'var go=function(){setTimeout(function(){window.print();},150);};'
+                     'if(document.fonts&&document.fonts.ready){document.fonts.ready.then(go);}'
+                     'else{setTimeout(function(){window.print();},250);}});</script>')
     parts.append('</body></html>')
     return ''.join(parts)
 

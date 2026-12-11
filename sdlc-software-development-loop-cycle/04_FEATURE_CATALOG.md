@@ -1,7 +1,7 @@
 ---
 title: Feature Catalog
-doc_version: 1.0.0
-last_updated: 2026-12-10
+doc_version: 1.0.2
+last_updated: 2026-12-11
 owner: UNVERIFIED
 status: living
 update_triggers: new/changed feature, route, screen, component
@@ -77,6 +77,7 @@ Full route list: [09_API_AND_INTERFACE_SPEC.md](09_API_AND_INTERFACE_SPEC.md) an
 | F-054 | Material ledger | ACTIVE | `/material_ledger/<mat_id>` | `app/blueprints/ledgers/other.py:371` |
 | F-055 | Delivery-person ledger, pay/edit/void, download | ACTIVE | `/delivery_person_ledger/<id>*` (7 routes) | `app/blueprints/ledgers/delivery_person.py`, `app/services/driver_payments.py` |
 | F-056 | Supplier ledger + payment receipts | ACTIVE | `/supplier_ledger/<id>`, `/download_supplier_ledger/<id>`, `/party_ledger/<id>` | `app/blueprints/misc/suppliers.py` |
+| F-057 | Client ledger **Material Analysis** tab (category-wise / material-wise) + printable sheet — printed as the approved **Urdu bill** (default `?lang=ur`), English A4 sheet at `?lang=en` | ACTIVE | `/ledger/<id>?tab=analysis`, `/ledger/<id>/material-analysis/print?report=category\|material&lang=ur\|en` | `app/blueprints/ledgers/_client_financial_ledger.py` (`build_client_material_analysis`), `_client_material_analysis_print.py`, `app/services/urdu_material_analysis.py`, `app/services/urdu_receipt.py`, `templates/client_material_analysis_print.html` (English) |
 
 ## 6. Accounts, cash flow & finance
 
@@ -172,3 +173,4 @@ Full route list: [09_API_AND_INTERFACE_SPEC.md](09_API_AND_INTERFACE_SPEC.md) an
 | Date | Change | By | Related CHANGELOG entry |
 |------|--------|----|-------------------------|
 | 2026-12-10 | Initial catalog from full route/model extraction (666 routes, 18 modules) | AI agent (Arena) | CHG-0001 |
+| 2026-12-11 | F-057 Material Analysis tab + printable sheet added | AI agent (Arena) | CHG-0003 |

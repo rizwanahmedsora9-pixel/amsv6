@@ -466,14 +466,17 @@ function submitCancelSelection{{ client.id }}() {
    buttons floating above the content. #}
 <ul class="nav nav-tabs cl-tabs d-print-none" role="tablist">
     <li class="nav-item" role="presentation">
-        <button class="nav-link active" id="ledger-tab" data-bs-toggle="tab" data-bs-target="#ledgerPane" type="button" role="tab" aria-controls="ledgerPane" aria-selected="true">
+        {# The Ledger tab is active unless the page was opened straight on the
+           analysis tab; the pane classes below follow the same flag so the
+           no-JS view (and a Ctrl+P with JS off) shows the requested pane. #}
+        <button class="nav-link{{ ' active' if not analysis_requested }}" id="ledger-tab" data-bs-toggle="tab" data-bs-target="#ledgerPane" type="button" role="tab" aria-controls="ledgerPane" aria-selected="{{ 'false' if analysis_requested else 'true' }}">
             <i class="bi bi-journal-text"></i>
             <span>Ledger</span>
             <span class="cl-tab-badge">{{ financial_history|length }}</span>
         </button>
     </li>
     <li class="nav-item" role="presentation">
-        <button class="nav-link" id="material-analysis-tab" data-bs-toggle="tab" data-bs-target="#materialAnalysisPane" type="button" role="tab" aria-controls="materialAnalysisPane" aria-selected="false" data-ma-fallback-url="{{ analysis_tab_url }}">
+        <button class="nav-link{{ ' active' if analysis_requested }}" id="material-analysis-tab" data-bs-toggle="tab" data-bs-target="#materialAnalysisPane" type="button" role="tab" aria-controls="materialAnalysisPane" aria-selected="{{ 'true' if analysis_requested else 'false' }}" data-ma-fallback-url="{{ analysis_tab_url }}">
             <i class="bi bi-pie-chart-line"></i>
             <span>Material Analysis</span>
             <span class="cl-tab-badge">{% if analysis_requested %}{{ material_grand.materials }}{% else %}&rarr;{% endif %}</span>
@@ -489,7 +492,7 @@ function submitCancelSelection{{ client.id }}() {
 </ul>
 
 <div class="tab-content">
-<div class="tab-pane fade show active" id="ledgerPane" role="tabpanel" aria-labelledby="ledger-tab">
+<div class="tab-pane fade{{ ' show active' if not analysis_requested }}" id="ledgerPane" role="tabpanel" aria-labelledby="ledger-tab">
 
 <!-- Ledger totals (Total Due / Total Paid / Net Balance) now live in the page
      header (.cl-stats) so they stay visible on every tab and are not repeated
@@ -866,7 +869,7 @@ function submitCancelSelection{{ client.id }}() {
      build_client_material_analysis).  Two report options — category-wise and
      material-wise — each with its own totals and a grand total.
      ------------------------------------------------------------------------ -->
-<div class="tab-pane fade" id="materialAnalysisPane" role="tabpanel" aria-labelledby="material-analysis-tab" data-analysis-state="{{ analysis_status }}">
+<div class="tab-pane fade{{ ' show active' if analysis_requested }}" id="materialAnalysisPane" role="tabpanel" aria-labelledby="material-analysis-tab" data-analysis-state="{{ analysis_status }}">
 
     {% if not analysis_requested %}
     <!-- The aggregation is computed only when this tab is opened (it is a
@@ -942,9 +945,27 @@ function submitCancelSelection{{ client.id }}() {
         </ul>
         <div class="ma-switch-meta small text-white-50 d-print-none">
             <span class="me-3"><i class="bi bi-person-badge me-1"></i>Client: {{ client.code or 'N/A' }} &mdash; {{ client.name }}</span>
-            <button type="button" class="btn btn-sm btn-outline-light" id="maPrintBtn">
-                <i class="bi bi-printer me-1"></i>Print report
-            </button>
+            {# Print opens the approved Urdu bill sheet in a new tab (the same
+               document the shop prints for a sale): the live page is a
+               dark-theme screen, and printing it kept Bootstrap's .table-dark
+               cell background behind black text.  The href follows the report
+               currently on screen (see the script below); the fallback is the
+               category-wise sheet.  The small EN link is the plain English A4
+               sheet, kept for internal use. #}
+            <a class="btn btn-sm btn-outline-light" id="maPrintBtn"
+               href="{{ url_for('print_client_material_analysis', client_id=client.id, report='category', lang='ur') }}"
+               target="_blank" rel="noopener"
+               data-print-category="{{ url_for('print_client_material_analysis', client_id=client.id, report='category', lang='ur') }}"
+               data-print-material="{{ url_for('print_client_material_analysis', client_id=client.id, report='material', lang='ur') }}"
+               title="Print the report as the Urdu bill (opens a printable sheet)">
+                <i class="bi bi-printer me-1"></i>Print report (اردو بل)
+            </a>
+            <a class="btn btn-sm btn-outline-secondary"
+               href="{{ url_for('print_client_material_analysis', client_id=client.id, report='category', lang='en') }}"
+               target="_blank" rel="noopener"
+               title="Plain English A4 sheet (internal use)">
+                EN
+            </a>
         </div>
     </div>
     <p class="small text-white-50 mb-4">
@@ -1149,6 +1170,15 @@ function submitCancelSelection{{ client.id }}() {
         Object.keys(panes).forEach(function (key) {
             if (panes[key]) panes[key].style.display = (key === report) ? '' : 'none';
         });
+        // The print button prints what is on screen, so its target follows the
+        // selected report (category-wise sheet vs material-wise sheet).
+        var printBtn = document.getElementById('maPrintBtn');
+        if (printBtn) {
+            var target = printBtn.getAttribute(report === 'material'
+                ? 'data-print-material' : 'data-print-category');
+            if (target) printBtn.setAttribute('href', target);
+            printBtn.setAttribute('data-print-report', report);
+        }
     }
 
     buttons.forEach(function (btn) {
@@ -1156,11 +1186,6 @@ function submitCancelSelection{{ client.id }}() {
             showReport(btn.getAttribute('data-ma-report'));
         });
     });
-
-    var printBtn = document.getElementById('maPrintBtn');
-    if (printBtn) {
-        printBtn.addEventListener('click', function () { window.print(); });
-    }
 })();
 </script>
 
@@ -1547,6 +1572,39 @@ function submitCancelSelection{{ client.id }}() {
         border-color: #000 !important;
         padding: 0.2rem 0.3rem !important;
     }
+    /* Bootstrap's .table-dark paints every cell from --bs-table-bg (#212529)
+       and from a 9999px inset shadow.  Whitening only ".table thead" left the
+       body cells dark grey behind the black text this block forces, so a
+       printed ledger (or Material Analysis report) came off the printer as a
+       black rectangle.  Flatten the whole table to paper: variables first
+       (that is what the cells actually read), then the cell boxes. */
+    .ledger-print-area .table,
+    .ledger-print-area .table-dark,
+    .ledger-print-area .table thead,
+    .ledger-print-area .table tfoot {
+        --bs-table-bg: #ffffff;
+        --bs-table-color: #000000;
+        --bs-table-striped-bg: #ffffff;
+        --bs-table-striped-color: #000000;
+        --bs-table-hover-bg: #ffffff;
+        --bs-table-hover-color: #000000;
+        --bs-table-active-bg: #ffffff;
+        --bs-table-active-color: #000000;
+        background: #fff !important;
+    }
+    .ledger-print-area .table > :not(caption) > * > * {
+        background-color: #fff !important;
+        box-shadow: none !important;
+        color: #000 !important;
+    }
+    /* Keep the header row and the total row distinguishable on paper. */
+    .ledger-print-area .table thead > tr > th {
+        background-color: #e9edf2 !important;
+    }
+    .ledger-print-area .table tfoot > tr > td,
+    .ledger-print-area .table tr.ma-grand-row > td {
+        background-color: #f1f3f6 !important;
+    }
     .ledger-print-area .table-responsive {
         overflow: visible !important;
     }
@@ -1567,14 +1625,26 @@ function submitCancelSelection{{ client.id }}() {
     .ledger-print-area .text-info {
         color: #000 !important;
     }
-    .ledger-print-area .row,
-    .ledger-print-area .card,
-    .ledger-print-area table,
-    .ledger-print-area thead,
-    .ledger-print-area tbody,
+    /* Only rows are kept whole.  An "avoid" on the table / tbody / card (the
+       card wraps the whole ledger) made the browser push the entire block and
+       clip what did not fit, i.e. rows silently disappeared from the sheet. */
     .ledger-print-area tr {
         page-break-inside: avoid !important;
         break-inside: avoid-page !important;
+    }
+    .ledger-print-area table,
+    .ledger-print-area thead,
+    .ledger-print-area tbody,
+    .ledger-print-area .card {
+        page-break-inside: auto !important;
+        break-inside: auto !important;
+    }
+    /* Repeat column headers on every printed page. */
+    .ledger-print-area thead {
+        display: table-header-group;
+    }
+    .ledger-print-area tfoot {
+        display: table-footer-group;
     }
 }
 
@@ -2172,6 +2242,25 @@ html[data-theme="light"] .cl-chip-off { color: #be123c; }
         background: #fff !important;
         color: #000 !important;
     }
+    /* The KPI strip and the "share of billed" bar are the only coloured
+       pieces left in the report — keep them readable on a mono printer. */
+    .ma-share-bar {
+        background: #fff !important;
+        border: 1px solid #999 !important;
+    }
+    .ma-share-bar > span {
+        background: #444 !important;
+    }
+    .ma-share-val { color: #000 !important; }
+    /* A report heading must never be left alone at the bottom of a page. */
+    .ma-report-head {
+        break-after: avoid-page;
+        page-break-after: avoid;
+    }
+    /* With the print button now opening its own sheet, this in-page block only
+       serves Ctrl+P.  It prints the report that is on screen, without the
+       "load this tab" notice or the two-button report switch. */
+    .ma-deferred,
     .ma-switch-wrap,
     .ma-switch-meta {
         display: none !important;

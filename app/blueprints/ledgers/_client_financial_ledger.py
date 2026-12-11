@@ -277,6 +277,9 @@ def build_client_material_analysis(client_name_norm, materials=None, services=No
             return {
                 'key': 'service:%s' % (rec.id,),
                 'name': rec.name or raw_name,
+                # The printable (Urdu) sheet prefers the catalogue's own Urdu
+                # spelling; services keep only an English name today.
+                'name_ur': (getattr(rec, 'name_ur', '') or '').strip(),
                 'category': RENTAL_CATEGORY,
                 'code': rec.code or '',
                 'unit': getattr(rec, 'unit', '') or '',
@@ -288,6 +291,7 @@ def build_client_material_analysis(client_name_norm, materials=None, services=No
             return {
                 'key': 'material:%s' % (rec.id,),
                 'name': rec.name or raw_name,
+                'name_ur': (getattr(rec, 'name_ur', '') or '').strip(),
                 'category': category,
                 'code': rec.code or '',
                 'unit': rec.unit or '',
@@ -298,6 +302,7 @@ def build_client_material_analysis(client_name_norm, materials=None, services=No
         return {
             'key': 'name:' + (_ma_norm(raw_name) or raw_name.strip().lower()),
             'name': raw_name.strip(),
+            'name_ur': '',
             'category': RENTAL_CATEGORY if rental else UNCATEGORIZED,
             'code': '',
             'unit': '',
@@ -328,6 +333,7 @@ def build_client_material_analysis(client_name_norm, materials=None, services=No
         if entry is None:
             entry = {
                 'name': info['name'],
+                'name_ur': info['name_ur'],
                 'category': info['category'],
                 'code': info['code'],
                 'unit': info['unit'],
@@ -398,6 +404,7 @@ def build_client_material_analysis(client_name_norm, materials=None, services=No
         if entry is None:
             entry = {
                 'name': info['name'],
+                'name_ur': info['name_ur'],
                 'category': info['category'],
                 'code': info['code'],
                 'unit': info['unit'],
@@ -421,6 +428,7 @@ def build_client_material_analysis(client_name_norm, materials=None, services=No
     for entry in agg.values():
         material_rows.append({
             'material': entry['name'],
+            'name_ur': entry.get('name_ur', ''),
             'code': entry['code'],
             'unit': entry['unit'],
             'category': entry['category'],

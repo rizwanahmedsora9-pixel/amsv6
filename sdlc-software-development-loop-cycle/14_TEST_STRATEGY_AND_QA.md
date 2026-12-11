@@ -1,7 +1,7 @@
 ---
 title: Test Strategy and QA
-doc_version: 1.0.0
-last_updated: 2026-12-10
+doc_version: 1.0.2
+last_updated: 2026-12-11
 owner: UNVERIFIED
 status: living
 update_triggers: test/coverage/CI change
@@ -35,7 +35,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
 | Layer | Files | Covers |
 |-------|-------|--------|
 | Business logic | `test_booking_fifo`, `test_booking_rate_maintenance`, `test_cement_conversion`, `test_decision_ledger_*` (3), `test_sales_date_filter`, `test_transaction_chronology`, `test_delivery_person_totals`, `test_entries_register` | FIFO, costs, chronology, ledgers |
-| Ledgers | `test_client_ledger_booking_due`, `…_pending_amounts`, `…_row_order`, `test_client_record_visibility` | ordering, dues, visibility |
+| Ledgers | `test_client_ledger_booking_due`, `…_pending_amounts`, `…_row_order`, `test_client_record_visibility`, `test_client_material_analysis_print` | ordering, dues, visibility, Material Analysis print sheet (Urdu bill sheet + English A4, report selection, totals, pagination with the "جاری" continuation header, every drawn run staying on the paper, tab wiring) |
 | Tracking modules | `test_tasker`, `test_payment_promises`, `test_client_followup`, `test_tracking_db` | CRUD, alarms, **registry pin** |
 | Import/export | `test_full_db_import_dialog`, `…_progress`, `…_snapshot_import`, JS `tests/js/*` | full-DB round trip (2 red) |
 | Misc | `test_cash_flow_master_data`, `test_payment_promises_siren.js`, `test_urdu_receipt_print` | master data, siren, Urdu PDF |
@@ -79,3 +79,5 @@ JS tests: plain Node-style files under `tests/js/` + `test_payment_promises_sire
 | Date | Change | By | Related CHANGELOG entry |
 |------|--------|----|-------------------------|
 | 2026-12-10 | Test strategy + full suite run recorded (269/2/7) | AI agent (Arena) | CHG-0001 |
+| 2026-12-11 | Material Analysis print tests added to inventory | AI agent (Arena) | CHG-0003 |
+| 2026-12-11 | Urdu bill sheet + layout-bounds tests added | AI agent (Arena) | CHG-0004 |
