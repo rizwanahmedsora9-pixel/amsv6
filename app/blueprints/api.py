@@ -38,6 +38,31 @@ def api_client_booking_status(client_code):
     if not client:
         return jsonify([])
 
+    # An edit form must see the booking balance as it was BEFORE the sale it
+    # is editing.  The edit handler recomputes balances with the edited sale's
+    # own entries/allocations excluded (see
+    # app/blueprints/sales/_direct_sales_edit_direct_sale.py), so the status
+    # panel and the pre-save validation must use the same view — otherwise
+    # re-opening a sale that consumed the whole booking shows balance 0 and
+    # the form demands a rate for rows the server still treats as booked
+    # fulfilment (rate 0).  ``?exclude_sale_id=`` is only passed by the edit
+    # modal; the add flow never passes it.
+    exclude_sale_id = None
+    raw_exclude = (request.args.get('exclude_sale_id') or '').strip()
+    if raw_exclude:
+        try:
+            exclude_sale_id = int(raw_exclude)
+        except (TypeError, ValueError):
+            exclude_sale_id = None
+    # Mirrors the edit handler's exclusion exactly (same OR predicate, so the
+    # client-side view can never diverge from what the server will compute).
+    own_movement_filter = None
+    if exclude_sale_id is not None:
+        own_movement_filter = or_(
+            Entry.source_module != 'sales',
+            Entry.source_id != exclude_sale_id,
+        )
+
     # Get bookings by client name (Booking model uses name)
     bookings = Booking.query.filter(
         func.lower(func.trim(Booking.client_name)) == func.lower(func.trim(client.name)),
@@ -103,14 +128,17 @@ def api_client_booking_status(client_code):
 
     # Get delivered totals from Entry (OUT)
     client_name_norm = (client.name or '').strip().lower()
-    entries = Entry.query.filter(
+    entries_q = Entry.query.filter(
         (Entry.client_code == client.code) | (func.lower(func.trim(Entry.client)) == client_name_norm),
         Entry.type == 'OUT'
     ).filter(
         Entry.is_void == False,
         # Direct Sale credit/cash rows must not consume booking balance.
         not_(and_(Entry.nimbus_no == 'Direct Sale', Entry.client_category != 'Booking Delivery'))
-    ).all()
+    )
+    if own_movement_filter is not None:
+        entries_q = entries_q.filter(own_movement_filter)
+    entries = entries_q.all()
 
     delivered_totals = {}
     for e in entries:
@@ -120,13 +148,16 @@ def api_client_booking_status(client_code):
         delivered_totals[key] = delivered_totals.get(key, 0) + e.qty
 
     returned_totals = {}
-    returns = Entry.query.filter(
+    returns_q = Entry.query.filter(
         (Entry.client_code == client_code) | (func.lower(func.trim(Entry.client)) == client_name_norm),
         Entry.type == 'IN',
         Entry.is_void == False,
         Entry.nimbus_no == 'Material Return',
         Entry.transaction_category == 'Booked Return'
-    ).all()
+    )
+    if own_movement_filter is not None:
+        returns_q = returns_q.filter(own_movement_filter)
+    returns = returns_q.all()
     for e in returns:
         key = _material_key(e.material)
         if not key:
@@ -138,14 +169,19 @@ def api_client_booking_status(client_code):
     allocated_by_item = {}
     lot_item_ids = [it.id for it in all_lot_items if it.id]
     if lot_item_ids:
-        alloc_rows = db.session.query(
+        alloc_q = db.session.query(
             BookingAllocation.booking_item_id,
             func.sum(BookingAllocation.qty)
         ).join(DirectSaleItem).join(DirectSale).filter(
             BookingAllocation.booking_item_id.in_(lot_item_ids),
             BookingAllocation.is_void == False,
             DirectSale.is_void == False
-        ).group_by(BookingAllocation.booking_item_id).all()
+        )
+        if exclude_sale_id is not None:
+            # Per-lot remaining must ignore the edited sale's own allocations
+            # for the same reason the delivered totals do (see above).
+            alloc_q = alloc_q.filter(DirectSale.id != exclude_sale_id)
+        alloc_rows = alloc_q.group_by(BookingAllocation.booking_item_id).all()
         allocated_by_item = {row[0]: float(row[1] or 0) for row in alloc_rows}
 
     status_data = []

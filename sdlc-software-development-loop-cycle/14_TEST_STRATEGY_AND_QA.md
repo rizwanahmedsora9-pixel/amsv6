@@ -1,7 +1,7 @@
 ---
 title: Test Strategy and QA
-doc_version: 1.0.2
-last_updated: 2026-12-11
+doc_version: 1.0.5
+last_updated: 2026-12-12
 owner: UNVERIFIED
 status: living
 update_triggers: test/coverage/CI change
@@ -39,6 +39,9 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
 | Tracking modules | `test_tasker`, `test_payment_promises`, `test_client_followup`, `test_tracking_db` | CRUD, alarms, **registry pin** |
 | Import/export | `test_full_db_import_dialog`, `…_progress`, `…_snapshot_import`, JS `tests/js/*` | full-DB round trip (2 red) |
 | Notifications | `test_notifications_client_search`, JS `tests/js/notifications_client_combobox.js` | search box is the shared list-style client combobox (markup contract, active clients only, server-side `q` filter for name/code/bill/reason, anonymous redirect, jsdom typing → narrow / click → fill / clear → restore / ArrowDown+Enter pick) |
+| Sale flow (e2e) | `test_direct_sale_booked_due_flow` | Sale page → client with an open booking → **Booked + Due (Mixed Transaction)** create (booking item auto-split + due items + partial payment) → edit-modal → edit: flash contract (success vs `danger`), BookingAllocation survives the edit at the new qty, ledger entries rewritten with no stale rows, amount/paid recomputed, `Material.total` rebuilt from entries |
+| Sale flow (edit view) | `test_booking_status_exclude_sale` | full-consumption booking: API balance 0 without `exclude_sale_id`, restored (balance + lot remaining + FIFO rate) with it; edit modal carries `data-exclude-sale-id`, add form does not; no-op edit keeps the booking allocation at rate 0 |
+| Edit sheet contract | `test_edit_manual_bill_field` (+ `tests/js/edit_manual_bill_toggle.js`) | Manual Bill No never locked: no `readonly`/`disabled`/`None` in markup for sales with and without a bill; jsdom runtime: type → tick, untick → clear, re-type works, draft restore re-syncs the toggle |
 | Misc | `test_cash_flow_master_data`, `test_payment_promises_siren.js`, `test_urdu_receipt_print` | master data, siren, Urdu PDF |
 
 JS tests: plain Node-style files under `tests/js/` + `test_payment_promises_siren.js`
@@ -83,3 +86,6 @@ JS tests: plain Node-style files under `tests/js/` + `test_payment_promises_sire
 | 2026-12-11 | Material Analysis print tests added to inventory | AI agent (Arena) | CHG-0003 |
 | 2026-12-11 | Urdu bill sheet + layout-bounds tests added | AI agent (Arena) | CHG-0004 |
 | 2026-12-11 | Notifications combobox tests added (py + jsdom) | AI agent (Arena) | CHG-0005 |
+| 2026-12-12 | Booked+due sale create→save→edit e2e test added; suite collects 291 tests / 26 files | AI agent (Arena) | CHG-0006 |
+| 2026-12-12 | Edit-view booking-status exclusion test added (full-consumption no-op edit); suite collects 292 tests / 27 files | AI agent (Arena) | CHG-0007 |
+| 2026-12-12 | Manual-bill lock tests added (markup contract + jsdom runtime); suite collects 294 tests / 28 files | AI agent (Arena) | CHG-0008 |

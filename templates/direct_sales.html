@@ -1849,7 +1849,14 @@ function updateBookingStatus(clientCode, bookingContainerId = 'bookingStatusCont
     const bsrc = encodeURIComponent('booking/' + bookingContainerId + '/' + tab);
     console.debug('[AMS-POLL] client_booking_status source=' + bookingContainerId + ' client=' + clientCode + ' tab=' + tab);
 
-    const promise = fetch(`/api/client_booking_status/${encodeURIComponent(clientCode)}?src=${bsrc}`, { cache: 'no-store' })
+    // Edit forms carry data-exclude-sale-id so the balance shown (and the
+    // pre-save rate check) ignores the sale being edited — the same view the
+    // server's edit handler computes.  The add form has no such attribute and
+    // never passes the parameter.
+    const bookingForm = container ? container.closest('form') : null;
+    const excludeSaleId = ((bookingForm && bookingForm.dataset.excludeSaleId) || '').trim();
+    const excludeQs = excludeSaleId ? `&exclude_sale_id=${encodeURIComponent(excludeSaleId)}` : '';
+    const promise = fetch(`/api/client_booking_status/${encodeURIComponent(clientCode)}?src=${bsrc}${excludeQs}`, { cache: 'no-store' })
         .then(res => res.json())
         .then(data => {
             if (!container) {
@@ -3084,6 +3091,19 @@ function applyEditSaleDraft(draft) {
     setField('discount_reason', draft.discount_reason || '');
     setDeliveryPersonRows(form, draft.delivery_persons || []);
 
+    // Re-sync the derived "has bill" toggle with the restored value:
+    // programmatic `.value` writes do not fire `input`, so without this a
+    // draft could show a bill number inside an unticked, out-of-sync box
+    // (or an empty field under a ticked one).
+    const restoredBill = form.querySelector('[name="manual_bill_no"]');
+    const restoredBox = form.querySelector('.edit-has-bill-checkbox');
+    if (restoredBill && restoredBox) {
+        const hasBill = (restoredBill.value || '').trim() !== '';
+        restoredBox.checked = hasBill;
+        restoredBill.readOnly = false;
+        restoredBill.classList.toggle('text-muted', !hasBill);
+    }
+
     const items = Array.isArray(draft.items) ? draft.items : [];
     if (items.length > 0) {
         const addBtn = form.querySelector('button[onclick^="addSaleItemRowEdit"]');
@@ -3111,6 +3131,38 @@ function applyEditSaleDraft(draft) {
     }
 
     updateSalePrice(form);
+}
+
+function bindEditHasBillToggle(cb) {
+    // The Manual Bill No field on the Edit sheet is ALWAYS editable — the
+    // "This transaction has a Bill No" checkbox is a derived indicator and a
+    // quick clear, never a lock.  The old lock set readOnly whenever a sale
+    // had been saved without a manual bill, so the field went dead exactly
+    // when the server demands a bill (credit-style edits) — the operator
+    // could see the requirement but could not type the number.  Typing a
+    // value ticks the box; unticking empties the field.
+    if (!cb || cb.dataset.hasBillBound === '1') return;
+    cb.dataset.hasBillBound = '1';
+    const manual = document.getElementById(cb.dataset.target);
+    if (!manual) return;
+    manual.readOnly = false;
+    const syncFromInput = () => {
+        const has = (manual.value || '').trim() !== '';
+        cb.checked = has;
+        manual.classList.toggle('text-muted', !has);
+    };
+    const onBoxChange = () => {
+        if (cb.checked) {
+            manual.classList.remove('text-muted');
+            manual.focus();
+        } else {
+            manual.value = '';
+            manual.classList.add('text-muted');
+        }
+    };
+    syncFromInput();
+    manual.addEventListener('input', syncFromInput);
+    cb.addEventListener('change', onBoxChange);
 }
 
 function initializeLazyEditSaleModal(modalEl) {
@@ -3153,17 +3205,7 @@ function initializeLazyEditSaleModal(modalEl) {
         input.addEventListener('input', () => updateSaleDateHint(input, hint));
         input.addEventListener('change', () => updateSaleDateHint(input, hint));
     });
-    form.querySelectorAll('.edit-has-bill-checkbox').forEach(cb => {
-        const manual = document.getElementById(cb.dataset.target);
-        if (!manual) return;
-        const setState = () => {
-            manual.readOnly = !cb.checked;
-            manual.classList.toggle('text-muted', !cb.checked);
-            if (!cb.checked) manual.value = '';
-        };
-        setState();
-        cb.addEventListener('change', setState);
-    });
+    form.querySelectorAll('.edit-has-bill-checkbox').forEach(bindEditHasBillToggle);
     form.querySelectorAll('select[name="payment_method"]').forEach(select => {
         const accountSelect = form.querySelector('select[name="payment_account_id"]');
         const run = () => {
@@ -3282,24 +3324,8 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    // Toggle manual bill for each Edit modal
-    document.querySelectorAll('.edit-has-bill-checkbox').forEach(cb => {
-        const targetId = cb.dataset.target;
-        const manual = document.getElementById(targetId);
-        if (!manual) return;
-        const setState = () => {
-            if (cb.checked) {
-                manual.readOnly = false;
-                manual.classList.remove('text-muted');
-            } else {
-                manual.value = '';
-                manual.readOnly = true;
-                manual.classList.add('text-muted');
-            }
-        }
-        setState();
-        cb.addEventListener('change', setState);
-    });
+    // Manual-bill toggle for each Edit modal (derived state, never a lock).
+    document.querySelectorAll('.edit-has-bill-checkbox').forEach(bindEditHasBillToggle);
 
     const addFormInit = document.querySelector('#addSaleModal form');
     if (addFormInit) updateSalePrice(addFormInit);

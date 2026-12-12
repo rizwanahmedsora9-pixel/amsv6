@@ -1,7 +1,7 @@
 ---
 title: UI/UX Design System
-doc_version: 1.0.2
-last_updated: 2026-12-11
+doc_version: 1.0.3
+last_updated: 2026-12-12
 owner: UNVERIFIED
 status: living
 update_triggers: screen/component/design-token/navigation change
@@ -103,3 +103,4 @@ Theme switch: `static/theme.js` + `sidebar_settings.js`.
 | 2026-12-11 | Material Analysis print sheet added to Ledgers templates | AI agent (Arena) | CHG-0003 |
 | 2026-12-11 | Material Analysis printed as the Urdu bill sheet | AI agent (Arena) | CHG-0004 |
 | 2026-12-11 | Notifications search → shared client combobox documented | AI agent (Arena) | CHG-0005 |
+| 2026-12-12 | Edit sheet Manual Bill No: always editable, has-bill checkbox derived (never a lock); null bill renders empty, not "None" | AI agent (Arena) | CHG-0008 |
