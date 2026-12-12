@@ -1,6 +1,6 @@
 <div class="modal fade" id="editSaleModal{{ sale.id }}" tabindex="-1">
     <div class="modal-dialog modal-fullscreen">
-        <form class="modal-content sale-form ui-helper-form ds-sale-sheet" action="/edit_bill/DirectSale/{{ sale.id }}" method="POST" enctype="multipart/form-data" data-booking-container="bookingStatusContainerEdit{{ sale.id }}" data-financial-container="clientFinancialContainerEdit{{ sale.id }}">
+        <form class="modal-content sale-form ui-helper-form ds-sale-sheet" action="/edit_bill/DirectSale/{{ sale.id }}" method="POST" enctype="multipart/form-data" data-booking-container="bookingStatusContainerEdit{{ sale.id }}" data-financial-container="clientFinancialContainerEdit{{ sale.id }}" data-exclude-sale-id="{{ sale.id }}">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
             <div class="modal-header border-0">
                 <h5 class="text-warning fw-bold mb-0">Edit Sale: {{ sale.manual_bill_no or 'No Bill' }}</h5>
@@ -294,7 +294,7 @@
                             <div class="col-sm-6">
                                 <div class="mb-3">
                                     <label class="text-white-50 small fw-bold mb-1">MANUAL BILL NO</label>
-                                    <input type="text" id="editSaleManualBill{{ sale.id }}" name="manual_bill_no" class="form-control bg-dark text-white border-secondary" value="{{ sale.manual_bill_no }}">
+                                    <input type="text" id="editSaleManualBill{{ sale.id }}" name="manual_bill_no" class="form-control bg-dark text-white border-secondary" value="{{ sale.manual_bill_no or '' }}">
                                 </div>
                             </div>
                         </div>

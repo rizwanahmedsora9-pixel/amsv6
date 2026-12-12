@@ -4,9 +4,9 @@
 > New behaviour → new/updated test in `tests/` AND a line here if the suite
 > inventory changes.
 
-## 1. Suite inventory (measured 2026-12-10)
+## 1. Suite inventory (measured 2026-12-12)
 
-* **pytest**: 23 files, **278 tests** collected (`pytest.ini`: `testpaths=tests`).
+* **pytest**: 28 files, **294 tests** collected (`pytest.ini`: `testpaths=tests`).
 * **Node JS checks** (run directly with `node`): `tests/test_payment_promises_siren.js`,
   `tests/js/client_followup_save_tab.js`, `tests/js/full_db_import_dialog.js`
   (jsdom-dependent ones skip gracefully when jsdom is absent).
@@ -14,6 +14,8 @@
 | Test file | Area |
 |---|---|
 | `test_booking_fifo.py`, `test_booking_rate_maintenance.py` | FIFO allocation, booking rates |
+| `test_booking_status_exclude_sale.py` | edit-time booking status excludes the edited sale (`?exclude_sale_id=`), no-op edit keeps allocation |
+| `test_edit_manual_bill_field.py` | edit sheet Manual Bill No never locked (`readonly`/`None`-value contract + jsdom typing/untick/draft-sync behaviour) |
 | `test_cash_flow_master_data.py` | cash-flow masters |
 | `test_cement_conversion.py` | conversions + full-wipe classification |
 | `test_client_followup.py` (+js) | Follow Up lifecycle, gate, tab isolation, alarms |
@@ -21,6 +23,7 @@
 | `test_client_record_visibility.py` | record visibility rules |
 | `test_decision_ledger_*.py` (3) | categories, returns, time filters |
 | `test_delivery_person_totals.py` | driver totals |
+| `test_direct_sale_booked_due_flow.py` | sale page → client-with-booking → booked+due (Mixed Transaction) create → save → edit cycle |
 | `test_entries_register.py` | entries register incl. promises |
 | `test_full_db_import_dialog.py`, `test_full_db_import_progress.py`, `test_full_db_snapshot_import.py` | `.amsdb` snapshot flows |
 | `test_payment_promises.py` (+js) | promise lifecycle + isolation |
@@ -73,3 +76,6 @@ node tests/test_payment_promises_siren.js       # siren JS check
 
 - 2026-12-10 · Document created; 278 pytest tests / 23 files counted · arena/cad15de0-amsv6 · (initial)
 2026-12-11 · Notifications search box is now a searchable list-style client combobox (shared layout.html combobox: type-to-suggest active clients by code/name, chevron list, click/↑↓/Enter pick; free bill/reason text still filters server-side via q); 4 tests added · arena/a6bbdcdb-amsv6 — CHG-0005 · 06_UX_UI_FLOWS.md, 07_TESTING_QA.md
+2026-12-12 · New end-to-end test tests/test_direct_sale_booked_due_flow.py guards the Sale page -> client-with-booking -> booked+due (Mixed Transaction) sale create -> save -> edit cycle (flash contract, booking-allocation survival, entry rewrite, stock rebuild); suite now collects 291 tests in 26 files · arena/e88219e6-amsv6 · 07_TESTING_QA.md
+2026-12-12 · Fix: edit sale sheet no longer blocks saving with a false 'Rate is required for the non-booked qty' on booked rows the sale itself already consumed — /api/client_booking_status gains ?exclude_sale_id= mirroring the edit handler's own-entry/own-allocation exclusion and the edit modal passes data-exclude-sale-id; new test tests/test_booking_status_exclude_sale.py (suite 292 tests / 27 files) · arena/e88219e6-amsv6 · 07_TESTING_QA.md
+2026-12-12 · Fix: Edit sheet Manual Bill No field is never locked again — the has-bill checkbox became derived state (typing ticks it, unticking clears the field) instead of a readOnly gate, the modal renders value with or '' so a null bill no longer shows the literal text None, and draft restore re-syncs the toggle; same None-render fix in the booking edit modal and payments forms; 2 new tests (markup contract + jsdom runtime) (suite 294 tests / 28 files) · arena/e88219e6-amsv6 · 06_UX_UI_FLOWS.md, 07_TESTING_QA.md

@@ -1,7 +1,7 @@
 ---
 title: API and Interface Specification
-doc_version: 1.0.2
-last_updated: 2026-12-11
+doc_version: 1.0.3
+last_updated: 2026-12-12
 owner: UNVERIFIED
 status: living
 update_triggers: endpoint/route/CLI/webhook/event contract change
@@ -53,7 +53,7 @@ update_triggers: endpoint/route/CLI/webhook/event contract change
 | GET | `/api/material_next_code` | login | — | next material code |
 | GET | `/api/client_next_code` | login | — | next client code |
 | GET | `/api/last_sold_price?...` | login | product | last sold price |
-| GET | `/api/client_booking_status/<client_code>` | login | code | booked/delivered/returned per material + latest rate (`api.py:34`) |
+| GET | `/api/client_booking_status/<client_code>` | login | code, optional `exclude_sale_id` | booked/delivered/returned per material + latest rate (`api.py:34`); `exclude_sale_id` (edit forms only) excludes that sale's own entries/allocations so the balance matches what the edit handler computes |
 | GET | `/api/check_bill/<path:bill_no>` | login | bill no | collision info (`api.py:496`) |
 | GET | `/api/ledger_revision` | login | — | change token for live reload |
 | GET | `/api/grn_consumption` | login | — | GRN consumption data (`api.py:434`) |
@@ -125,3 +125,4 @@ PY
 |------|--------|----|-------------------------|
 | 2026-12-10 | Initial API spec: 666 routes measured, contract families, regeneration snippet | AI agent (Arena) | CHG-0001 |
 | 2026-12-11 | Material Analysis print route documented | AI agent (Arena) | CHG-0003 |
+| 2026-12-12 | `/api/client_booking_status` gained optional `exclude_sale_id` (edit-form view) | AI agent (Arena) | CHG-0007 |
